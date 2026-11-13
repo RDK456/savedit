@@ -1,0 +1,17 @@
+{
+  "name": "savedit",
+  "version": "0.0.1",
+  "private": true,
+  "minShell": "0.0.1",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "node tools/release.mjs bundle && tauri dev",
+    "build": "node tools/release.mjs bundle && tauri build",
+    "release": "node tools/release.mjs publish",
+    "keygen": "node tools/keygen.mjs",
+    "test": "npm --prefix test test"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.4"
+  }
+}

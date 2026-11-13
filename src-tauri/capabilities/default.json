@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Main window: core events only; file access goes through the app's own commands.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

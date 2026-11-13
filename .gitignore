@@ -1,0 +1,11 @@
+node_modules/
+test/node_modules/
+test/out/
+src-tauri/target/
+src-tauri/gen/
+release/
+.claude/
+*.key
+.env*
+.impeccable/*.log
+.impeccable/hook.cache.json

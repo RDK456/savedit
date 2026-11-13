@@ -1,0 +1,119 @@
+{
+  "title": "Choose the visual world",
+  "question": "The roll assigned Sprite Sheet. Keep it, take an alternate, or re-roll.",
+  "options": [
+    {
+      "id": "assigned",
+      "kind": "assigned",
+      "label": "Sprite Sheet",
+      "kicker": "THE ROLL",
+      "lineage": "ripped sprite sheets and tile atlases from the ROM-hacking and modding scene",
+      "thesis": "A save file is an atlas of values: every field sits in a numbered cell, coloured by its palette index, and the transparency key marks what you changed.",
+      "palette": ["#17151f", "#211b31", "#ece8f4", "#ff3ea5", "#4fd1c5", "#ffd166", "#7aa2ff", "#a3e635", "#c4b5fd"],
+      "materials": ["indexed 16-slot palette strip", "pixel index numerals", "magenta transparency key as the 'changed' colour"],
+      "viewport": "Toolbar with file, format and a centred value search; purple structure rail on the left; main pane is a numbered field table under a palette strip whose swatches filter by type; status bar shows changes, backup and update state.",
+      "risk": "Pixel numerals can tip into retro costume if used beyond indices and section labels.",
+      "raised": [
+        { "from": "challenger-ikeda", "raise": "Values set in tabular monospace figures in one aligned column, so numbers scan like data, not prose." },
+        { "from": "challenger-timetable", "raise": "One body size across the tree and table; rank comes from weight and colour, never size jumps." },
+        { "from": "challenger-centre-rail", "raise": "Edit state as marks in a fixed cell: hollow at rest, filled magenta when changed, struck when invalid." },
+        { "from": "challenger-feed", "raise": "Search results step one match at a time: Enter jumps to the next hit, already scrolled into view." }
+      ],
+      "html": ".impeccable/mocks/decision/assigned.html"
+    },
+    {
+      "id": "model-pick",
+      "kind": "pick",
+      "label": "Strategy Guide",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "90s–2000s official strategy guides: stat tables, chapter thumb tabs, tip boxes",
+      "thesis": "The save reads like the guide's item chapter: bold heading bars, striped stat tables, coloured thumb tabs per section.",
+      "palette": ["#f4f1ea", "#111111", "#1f6fd1", "#2a9d4b", "#e63027"],
+      "materials": ["printed stat tables", "chapter thumb-index tabs", "boxed TIP callouts"],
+      "viewport": "Black top bar with search and Save; main is a chapter heading bar and striped field table; coloured vertical thumb tabs down the right edge jump between sections.",
+      "risk": "Familiar, and a light paper ground is harsh when alt-tabbing from a dark fullscreen game at night.",
+      "html": ".impeccable/mocks/decision/model-pick.html"
+    },
+    {
+      "id": "challenger-metro",
+      "kind": "challenger",
+      "catalogId": "digital-design-canon-metro-typographic-tiles",
+      "label": "Metro Tiles",
+      "verdict": "competitive",
+      "lineage": "Windows Phone / Xbox 360 dashboard typography",
+      "thesis": "Giant lowercase section names cropped off the edge; flat colour tiles are the doors into each part of the save.",
+      "palette": ["#000000", "#ffffff", "#1ba1e2", "#8cbf26", "#a200ff"],
+      "materials": ["flat colour tiles", "light-weight giant lowercase"],
+      "viewport": "Giant cropped section title, tile grid for top-level groups on the left, field list on the right.",
+      "case": "Players recognise the Xbox dashboard, so it holds audience identification; giant cropped titles cost clarity on deep saves with long key paths.",
+      "risk": "Cropped headings hide long keys like variables.store.player; deep trees fight the panorama.",
+      "html": ".impeccable/mocks/decision/challenger-metro.html",
+      "hero": "https://impeccable.style/worlds/cards/digital-design-canon-metro-typographic-tiles-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/digital-design-canon-metro-typographic-tiles.webp"
+    },
+    {
+      "id": "challenger-ikeda",
+      "kind": "challenger",
+      "catalogId": "ikeda-datamatics",
+      "label": "Datamatics",
+      "verdict": "declined",
+      "lineage": "black-and-white data-sublime installations",
+      "palette": ["#000000", "#ffffff"],
+      "materials": ["barcode bar-fields", "monospace numerics"],
+      "case": "Players do not identify with it, and strobing fields fight a calm editing task.",
+      "kept": "Tabular monospace figures in one aligned value column.",
+      "hero": "https://impeccable.style/worlds/cards/ikeda-datamatics-hero.webp"
+    },
+    {
+      "id": "challenger-timetable",
+      "kind": "challenger",
+      "catalogId": "rw-timetable-slide-rack",
+      "label": "Timetable Slide Rack",
+      "verdict": "declined",
+      "lineage": "1970s pocket airline timetables",
+      "palette": ["#d9a400", "#2b2b2b", "#f3eedc", "#d2381c"],
+      "materials": ["raked glass slides", "single type size"],
+      "case": "Raked containers and lateral travel break a tree editor; no audience link.",
+      "kept": "One type size; hierarchy by weight and colour.",
+      "hero": "https://impeccable.style/worlds/cards/rw-timetable-slide-rack-hero.webp"
+    },
+    {
+      "id": "challenger-centre-rail",
+      "kind": "challenger",
+      "catalogId": "rw-centre-rail-reference-setting",
+      "label": "Centre-Rail Reference",
+      "verdict": "declined",
+      "lineage": "wide-margin scholarly editions",
+      "palette": ["#1a1a1a", "#efe8da", "#c0392b"],
+      "materials": ["ruling-engine hairlines", "printed state marks"],
+      "case": "Book apparatus reads as reading, not editing; no audience link.",
+      "kept": "States as marks in a fixed cell: hollow, filled, struck.",
+      "hero": "https://impeccable.style/worlds/cards/rw-centre-rail-reference-setting-hero.webp"
+    },
+    {
+      "id": "challenger-feed",
+      "kind": "challenger",
+      "catalogId": "pop-culture-shelf-vertical-video-feed-surface",
+      "label": "Vertical Feed",
+      "verdict": "declined",
+      "lineage": "full-screen vertical video feeds",
+      "palette": ["#000000", "#ffffff"],
+      "materials": ["full-bleed items", "action rail"],
+      "case": "One item per screen cannot show a save's structure.",
+      "kept": "The next match is always one keystroke away.",
+      "hero": "https://impeccable.style/worlds/cards/pop-culture-shelf-vertical-video-feed-surface-hero.webp"
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "canon": true,
+  "canonCard": {
+    "kind": "canon",
+    "label": "The category standard",
+    "thesis": "A code-editor style dark app: grey sidebar tree, key/value table, inspector, blue status bar.",
+    "palette": ["#1e1e1e", "#252526", "#d4d4d4", "#0e639c"],
+    "materials": ["grey panels", "one blue accent"],
+    "viewport": "Sidebar tree, key/value table, inspector on the right, blue status bar.",
+    "risk": "Looks like every dev tool; casual players read it as intimidating.",
+    "html": ".impeccable/mocks/decision/canon.html"
+  }
+}

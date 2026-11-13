@@ -1,0 +1,19 @@
+{
+  "name": "test",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "python make_fixtures.py make fixtures && powershell -NoProfile -ExecutionPolicy Bypass -File nrbf.ps1 make fixtures && node run.mjs && python make_fixtures.py verify out && powershell -NoProfile -ExecutionPolicy Bypass -File nrbf.ps1 verify out"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "jszip": "^3.10.1",
+    "lz-string": "^1.5.0",
+    "pako": "^2.1.0"
+  },
+  "private": true
+}
