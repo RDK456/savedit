@@ -1,10 +1,10 @@
 {
- "version": "0.0.1",
- "minShell": "0.0.1",
+ "version": "0.0.2",
+ "minShell": "0.0.2",
  "files": {
   "css/app.css": {
-   "sha256": "568de3f5e91116ab64d304dedd017c65c77b0f94e353d94a33a642accbc7c95c",
-   "size": 13969
+   "sha256": "d46c93ac88311d19c286cf9d7118f8283ed0c89f6cdf49729f4b40622c76360b",
+   "size": 15191
   },
   "fonts/OFL.txt": {
    "sha256": "c3c8402eec0e31dc9a76851235b1c02a0bb821488b2db8e35bcc2ab60ca8fc2b",
@@ -63,8 +63,8 @@
    "size": 10501
   },
   "js/live.js": {
-   "sha256": "b8f5013f14a8500822588ab56d051ad74c2a78012c8c430f5fbe937f01870859",
-   "size": 14189
+   "sha256": "6da64cc979b7ba13690c2b0cd11f916c4d6a4cce53b0b1a0f68d32727181580f",
+   "size": 33872
   },
   "js/platform.js": {
    "sha256": "057cbcdf8cc3e3e6560f9c84c29ee6cde2ce696279b27621a5689eb3f510dbc6",

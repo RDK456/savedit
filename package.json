@@ -1,8 +1,8 @@
 {
   "name": "savedit",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
-  "minShell": "0.0.1",
+  "minShell": "0.0.2",
   "scripts": {
     "tauri": "tauri",
     "dev": "node tools/release.mjs bundle && tauri dev",
