@@ -1,13 +1,11 @@
 // What's new, shown once after an update. Update it with each release.
 const NOTES = {
-  version: '0.0.5',
+  version: '0.0.6',
   items: [
-    'Ctrl+K jumps to anything: open a recent save, the live game, search.',
-    'Save files reload by themselves when the game saves them again.',
-    'Compare a save with any other save, to see which values a level changed.',
-    'Rename cryptic fields (click a field name); Ctrl+Z undoes the last change; arrow keys move between rows.',
-    'Live game: Ctrl+Alt+Shift+1 to 9 set a value you choose (Hotkey value).',
-    'Live game: presets apply several values and locks in one click.',
-    'Live game: a small graph of each saved value; Copy and Paste to share values in a chat.',
+    'A new look: dark by default, with a light theme in the rail at the bottom left.',
+    'An icon rail on the left: open a save, this save, live game, changes, and Ctrl+K.',
+    'The start screen lists the saves on this computer first.',
+    'Every number, address and value uses a fixed-width font, so digits line up.',
+    'Live game: a scan trail shows how the matches narrowed, scan by scan.',
   ],
 };

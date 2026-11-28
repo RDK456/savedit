@@ -268,7 +268,7 @@ async function detach() {
   clearInterval(live.timer);
   if (live.compact) await setCompact(false);
   await call('live_detach');
-  Object.assign(live, { pid: null, res: null, err: '', near: null, tags: null, verdict: {}, entries: [], refind: null, around: null });
+  Object.assign(live, { trail: [], pid: null, res: null, err: '', near: null, tags: null, verdict: {}, entries: [], refind: null, around: null });
   setKeys();
   loadProcs();
 }
@@ -285,6 +285,7 @@ async function scan(first) {
   catch (e) { live.err = String(e); }
   clearInterval(poll);
   live.busy = false;
+  if (live.res && !live.err) { if (first) live.trail = []; (live.trail ||= []).push({ mode, value: NO_VALUE.includes(mode) ? '' : live.value, count: live.res.count, capped: live.res.capped }); }
   if (live.res && (first ? mode === 'name' : ['exact', 'incby', 'decby'].includes(mode))) Object.assign(live, { value: '', value2: '' }); // next scans take a number
   renderLive();
   q('#liveValue')?.select();
@@ -303,7 +304,7 @@ async function guideStep(mode) {
   q('#liveMode').value = mode;
   await scan(false);
 }
-function newScan() { live.pick.clear(); Object.assign(live, { guide: false, refind: null, res: null, err: '', verdict: {}, near: null, mode: 'exact', value: '', value2: '' }); renderLive(); q('#liveValue')?.focus(); }
+function newScan() { live.pick.clear(); Object.assign(live, { trail: [], guide: false, refind: null, res: null, err: '', verdict: {}, near: null, mode: 'exact', value: '', value2: '' }); renderLive(); q('#liveValue')?.focus(); }
 
 // ---- telling the real value from copies ----
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -535,11 +536,18 @@ function pickerView(sheet) {
       el('div', {}, el('div', {}, p.title || p.name), p.title ? el('div', { class: 'live-sub' }, p.name) : null))),
     el('td', { class: 'live-sub' }, `${p.pid}`, p.bits === 32 ? ' · 32-bit' : '', p.children ? ` · +${p.children} helper${p.children === 1 ? '' : 's'}` : ''),
     el('td', { class: 'act' }, el('button', { class: 'link', onclick: () => attach(p) }, 'Pick', icon('right')))))));
-  return [band('Live game', [el('span', {}, 'Change values in a running game'), el('span', {}, live.procs ? plural(list.length, 'program') : '')], '#0f7272'), sheet];
+  return [band('Live game', [el('span', {}, 'Change values in a running game'), el('span', {}, live.procs ? plural(list.length, 'program') : '')]), sheet];
 }
 
+// the scan trail: each scan's count, so you see the matches narrow (48,213 -> 1,204 -> 37 -> 1)
+const MODE_TEXT = Object.fromEntries([...FIRST_MODES, ...NEXT_MODES]);
+function trailView() {
+  if (!live.trail?.length) return null;
+  return el('ol', { class: 'trail', 'aria-label': 'Scans so far' }, live.trail.slice(-8).map(t => el('li', {},
+    el('span', { class: 'n' }, `${t.count.toLocaleString()}${t.capped ? '+' : ''}`),
+    el('span', { class: 'how' }, [MODE_TEXT[t.mode] || t.mode, t.value].filter(Boolean).join(' ')))));
+}
 function liveView() {
-  document.documentElement.style.setProperty('--sec', '#0f7272');
   const sheet = el('div', { class: 'sheet live-sheet' });
   if (live.err) {
     const admin = live.err.startsWith('admin:');
@@ -703,11 +711,11 @@ function liveView() {
   })));
   const meta = [el('span', {}, `Process ${live.pid}${live.bits === 32 ? ' · 32-bit' : ''}`), r ? el('span', {}, `${r.count.toLocaleString()}${r.capped ? '+' : ''} ${r.snapshot ? 'possible places' : r.count === 1 ? 'match' : 'matches'}`) : null,
     el('button', { class: 'link light', onclick: detach }, 'Pick another program')];
-  return [band(live.name, meta, '#0f7272'), sheet];
+  sheet.prepend(...[trailView()].filter(Boolean));
+  return [band(live.name, meta), sheet];
 }
 
 if (platform.desktop) {
-  const b = el('button', { id: 'live', class: 'btn ghost', title: 'Change values in a running game' }, icon('zap'), 'Live game');
-  b.onclick = openLive;
-  $('open').before(b);
+  $('railLive').hidden = false;
+  $('railLive').onclick = openLive;
 }

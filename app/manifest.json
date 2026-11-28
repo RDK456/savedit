@@ -1,10 +1,10 @@
 {
- "version": "0.0.5",
+ "version": "0.0.6",
  "minShell": "0.0.5",
  "files": {
   "css/app.css": {
-   "sha256": "4013aa1ac8cee34f360e935879564abbaf2658aed9b266a4d37ee87a6505d2ba",
-   "size": 20459
+   "sha256": "8b1759dca5e64b6f494a4575a0b89935b5d69a04e879f13b5f380022a51eee6f",
+   "size": 24890
   },
   "fonts/OFL.txt": {
    "sha256": "c3c8402eec0e31dc9a76851235b1c02a0bb821488b2db8e35bcc2ab60ca8fc2b",
@@ -23,12 +23,12 @@
    "size": 883
   },
   "index.html": {
-   "sha256": "72efd9ab13807842050e6abc037d7dcc11b070cf0bf42c0a6ef5a85fb36cb734",
-   "size": 5298
+   "sha256": "d46f5769c85603d9cc79ec01148129107653f4d08394902e54284bf3dcbc8513",
+   "size": 7582
   },
   "js/app.js": {
-   "sha256": "779ed5c9359ec5f7ef9bf46a72ea66a2f2beef1941028fcdebac35601356644b",
-   "size": 40343
+   "sha256": "f43eb17bc29a3f4da4a87019b922ef6c1393b5596f5aaddd9144c88ad4cf54ae",
+   "size": 40710
   },
   "js/core.js": {
    "sha256": "1e1a8dd85abf30ff3a72e141e9f2125aa5c928b6602d5042f40ba35b949aa9a4",
@@ -63,12 +63,12 @@
    "size": 10501
   },
   "js/live.js": {
-   "sha256": "6872d25e05403e787ef125c199ea94c261dccc453d4b36b1abac4dbf96b41a94",
-   "size": 57744
+   "sha256": "87857cc99340fdb8e2117683b07aa9604b69169022529ddd67514bb8ecc94568",
+   "size": 59068
   },
   "js/notes.js": {
-   "sha256": "7167dfc2c4cb0c17100c8b6a97bf0a4b9617063a250a9603ce4488ce3e6ace9f",
-   "size": 711
+   "sha256": "c480e6b473ad09f147118dd5b7631df6220eb09acde1c55f465e90f526e5379d",
+   "size": 538
   },
   "js/platform.js": {
    "sha256": "191620e353893b9104ded5a541828f2ad8a1a4189eadaaaf05a292bba5eb1e33",

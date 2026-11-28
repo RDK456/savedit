@@ -1,6 +1,5 @@
 // UI: contents list | chapter page (field table), search, changes, save, updates.
 const $ = id => document.getElementById(id);
-const SECTION = ['#1f5fbf', '#23803f', '#a55a08', '#6b3fa0', '#0f7272'];
 const PAGE = 200;
 
 let file = null, doc = null, fmt = null, unsaved = false;
@@ -249,15 +248,8 @@ const display = v => typeof v === 'boolean' ? (v ? 'on' : 'off') : v === '' ? '(
 function revert(id) { const e = edits.get(id); if (!e) return; e.set(e.orig); edits.delete(id); unsaved = edits.size > 0 || unsaved; }
 
 // ---- pages ----
-function sectionColor(c = chain) {
-  if (!c.length) return 'var(--bar)';
-  const tops = kidsOf(doc.root).filter(([, h, k]) => isContainer(h[k]));
-  const i = tops.findIndex(([, h, k]) => h[k] === c[0].node);
-  return SECTION[(i < 0 ? 0 : i) % SECTION.length];
-}
-function band(title, meta, color) {
-  document.documentElement.style.setProperty('--sec', color);
-  return el('header', { class: 'band' }, el('h1', {}, title), el('div', { class: 'meta' }, meta));
+function band(title, meta, action) {
+  return el('header', { class: 'band' }, el('div', { class: 'title-row' }, el('h1', {}, title), action || null), el('div', { class: 'meta' }, meta));
 }
 function crumbs() {
   const parts = [el('button', { onclick: () => go([]) }, file.name)];
@@ -336,7 +328,7 @@ function pageView() {
   sheet.append(kids.length
     ? el('table', {}, thead([pickVisible(), 'Field', 'Value', 'Type', '']), tbody)
     : el('div', { class: 'empty' }, el('h2', {}, 'Nothing in here'), el('p', {}, 'This group is empty in the save.')), more);
-  return [band(title, [chain.length ? crumbs() : el('span', {}, fmt.label), el('span', {}, kindText(node))], sectionColor()), sheet];
+  return [band(title, [chain.length ? crumbs() : el('span', {}, fmt.label), el('span', {}, kindText(node))]), sheet];
 }
 
 function searchView(q) {
@@ -370,7 +362,7 @@ function searchView(q) {
       return row;
     })));
   }
-  return [band(`“${q}”`, [el('span', {}, `Search in ${file.name}`), el('span', {}, $('hits').textContent)], 'var(--bar)'), sheet];
+  return [band(`“${q}”`, [el('span', {}, `Search in ${file.name}`), el('span', {}, $('hits').textContent)]), sheet];
 }
 
 // every value in a save by its path, to compare two versions of it
@@ -425,11 +417,10 @@ function changesView() {
     el('p', { class: 'more' }, platform.desktop && file.path ? [el('button', { class: 'link', onclick: compareBak }, 'Compare with the .bak'), ' (the untouched file kept at the first save) or '] : '',
       el('button', { class: 'link', onclick: compareOther }, 'compare with another save'), ', like one from before a level, to see which values it changed.'),
     ...[].concat(compare ? compareTable() : []));
-  return [band('Changes', [el('span', {}, plural(edits.size, 'change')), el('span', {}, unsaved ? 'Not saved yet' : 'Saved')], 'var(--red)'), sheet];
+  return [band('Changes', [el('span', {}, plural(edits.size, 'change')), el('span', {}, unsaved ? 'Not saved yet' : 'Saved')]), sheet];
 }
 
 function startView() {
-  document.documentElement.style.setProperty('--sec', 'var(--bar)');
   const rows = [
     ['RPG Maker MV / MZ', '.rpgsave, .rmmzsave'], ['RPG Maker XP / VX / VX Ace', '.rxdata, .rvdata, .rvdata2'], ["Ren'Py", '.save, persistent'],
     ['Unity', '.dat, .data, .es3'], ['Unreal Engine', '.sav'], ['Naninovel', '.nson'], ['TyranoScript', '.sav'],
@@ -441,17 +432,19 @@ function startView() {
   const news = seen && seen !== NOTES.version ? el('aside', { class: 'tip news', role: 'status' }, el('b', {}, `New in ${NOTES.version}`),
     el('div', { class: 'ask' }, el('ul', {}, NOTES.items.map(t => el('li', {}, t))),
       el('button', { class: 'link', onclick: () => { store.set('seen-version', NOTES.version); renderPage(); } }, 'Got it'))) : null;
+  // the question here is "which save do I open?": the saves lead, opening and formats sit beside them
   return [
-    el('header', { class: 'band' }, el('h1', {}, 'Open a save file'), el('div', { class: 'meta' }, 'Everything stays on this computer.')),
+    band('Open a save', [el('span', {}, 'Everything stays on this computer.')]),
     news ? el('div', { class: 'start-news' }, news) : null,
-    el('div', { class: 'start' },
-      el('section', { class: 'dropzone' }, el('h2', {}, 'Drop a save here'),
-        el('p', {}, platform.desktop
-          ? 'Or open one from the game’s save folder. When you save, the untouched original is kept next to it as a .bak file.'
-          : 'Or open one from the game’s save folder. Saving downloads the edited copy; keep the original somewhere safe.'),
-        el('button', { class: 'btn primary', onclick: async () => openFile(await platform.open()) }, icon('open'), 'Open a save')),
-      el('section', { class: 'formats' }, table(['Game engine', 'Files'], rows.map(([a, b]) => el('tr', {}, el('td', { class: 'name' }, a), el('td', {}, b)))))),
-    platform.desktop ? startLists() : null,
+    el('div', { class: 'home' },
+      el('div', { class: 'home-main' }, platform.desktop ? startLists() : el('p', { class: 'more' }, 'Drop a save file anywhere in this window, or press Open a save.')),
+      el('aside', { class: 'side' },
+        el('section', { class: 'panel' }, el('h2', {}, 'Drop a save anywhere'),
+          el('p', {}, platform.desktop
+            ? 'Or open one from the game’s save folder. Saving keeps the untouched original next to it as a .bak file.'
+            : 'Or open one from the game’s save folder. Saving downloads the edited copy; keep the original somewhere safe.')),
+        el('section', { class: 'panel' }, el('h2', {}, 'Reads these games'),
+          el('dl', {}, rows.flatMap(([a, b]) => [el('dt', {}, a), el('dd', {}, b)]))))),
   ];
 }
 // recent files and the saves found in the usual folders (Unity LocalLow, Unreal SaveGames, Saved Games, Steam Cloud…)
@@ -498,7 +491,6 @@ function tocList(node, at, depth) {
       onclick: e => { e.stopPropagation(); const x = tw.getAttribute('aria-expanded') !== 'true'; tw.setAttribute('aria-expanded', String(x)); if (x && !sub.childElementCount) sub.append(tocList(v, here, depth + 1)); sub.hidden = !x; } }, icon('right')) : el('span', { class: 'tw' });
     if (open) sub.append(tocList(v, here, depth + 1));
     li.append(el('div', { style: 'display:flex' }, tw, el('button', { class: 'item', 'aria-current': current ? 'page' : null, onclick: () => { $('search').value = ''; go(here); } },
-      depth === 0 ? el('span', { class: 'sq', style: `background:${sectionColor(here)}` }) : null,
       el('span', { class: 'name' }, label), el('span', { class: 'lead' }), el('span', { class: 'count' }, kidsOf(v).length.toLocaleString()))), sub);
     ol.append(li);
   }
@@ -517,6 +509,9 @@ function renderToc() {
 // ---- status ----
 function renderStatus() {
   $('stFile').textContent = file ? `${file.name} · ${sizeText(file.bytes.length)}` : 'No file open';
+  $('topFile').textContent = file ? file.name : '';
+  $('railDoc').disabled = !doc;
+  $('railChanges').disabled = !doc;
   $('fmtWrap').hidden = !doc && !file;
   if (doc && !$('fmt').value) $('fmt').title = `Detected: ${fmt.label}`;
   const c = $('stChanges');
@@ -536,9 +531,18 @@ function renderPage() {
   if (doc && q) view = 'search';
   else if (view === 'search') view = 'page';
   if (view !== 'search') $('hits').textContent = '';
+  const on = view === 'live' ? 'railLive' : view === 'start' || !doc ? 'railHome' : view === 'changes' ? 'railChanges' : 'railDoc';
+  for (const b of document.querySelectorAll('.rail button')) b.setAttribute('aria-current', b.id === on ? 'page' : 'false');
+  document.body.classList.toggle('no-doc', !doc && view !== 'live');
   page.replaceChildren(...[].concat(view === 'live' ? liveView() : view === 'start' || !doc ? startView() : view === 'search' ? searchView(q) : view === 'changes' ? changesView() : pageView()).filter(Boolean));
 }
 function renderAll() { renderPage(); renderToc(); renderStatus(); }
+// the icon rail: screens at the top, the theme at the foot
+$('railHome').onclick = () => { view = 'start'; $('search').value = ''; renderAll(); };
+$('railDoc').onclick = () => { if (doc) { $('search').value = ''; go(chain); } };
+$('railChanges').onclick = () => $('stChanges').click();
+$('railCmd').onclick = () => palette();
+$('railTheme').onclick = () => $('stTheme').click();
 function refresh() { const top = $('page').scrollTop; renderAll(); $('page').scrollTop = top; }
 function go(c) { chain = c; view = 'page'; renderAll(); $('page').scrollTop = 0; $('page').focus({ preventScroll: true }); }
 
@@ -609,7 +613,7 @@ function palette() {
   const ul = el('ul', { role: 'listbox', 'aria-label': 'Actions' });
   const close = () => { box.remove(); };
   const run = a => { close(); a[2](); };
-  const draw = () => ul.replaceChildren(...list.slice(0, 50).map((a, i) => el('li', { role: 'option', 'aria-selected': String(i === sel), class: i === sel ? 'on' : null, onclick: () => run(a) }, el('span', {}, a[0]), a[1] ? el('span', { class: 'live-sub' }, a[1]) : null)));
+  const draw = () => ul.replaceChildren(...list.slice(0, 50).map((a, i) => el('li', { role: 'option', 'aria-selected': String(i === sel), class: i === sel ? 'on' : null, onclick: () => run(a) }, el('span', {}, a[0]), a[1] ? el('span', { class: 'live-sub' }, el('bdi', {}, a[1])) : null)));
   input.oninput = () => {
     const t = input.value.toLowerCase().split(/\s+/).filter(Boolean);
     list = acts.filter(a => t.every(w => `${a[0]} ${a[1]}`.toLowerCase().includes(w)));
