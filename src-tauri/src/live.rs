@@ -493,6 +493,17 @@ static S: Mutex<Session> = Mutex::new(Session { c: Cands::None, capped: false })
 struct Att { pid: u32, p: Arc<os::Proc> }
 static P: Mutex<Option<Att>> = Mutex::new(None);
 static FZ: Mutex<Option<HashMap<u64, Vec<u8>>>> = Mutex::new(None);
+/// "Keep at least / at most": the freezer pulls the value back inside (number shown, its bytes).
+type Bound = Option<(f64, Vec<u8>)>;
+static RANGE: Mutex<Option<HashMap<u64, (Spec, Bound, Bound)>>> = Mutex::new(None);
+/// The bytes to write when `v` is outside the bounds.
+fn outside<'a>(v: f64, lo: &'a Bound, hi: &'a Bound) -> Option<&'a [u8]> {
+    match (lo, hi) {
+        (Some((m, b)), _) if v < *m => Some(b),
+        (_, Some((m, b))) if v > *m => Some(b),
+        _ => None,
+    }
+}
 static FREEZER: Once = Once::new();
 static LABELS: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None); // name search: address -> field name
 static ICONS: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
@@ -606,11 +617,17 @@ pub fn live_attach(pid: u32) -> Result<Attached, String> {
     let p = os::open(pid).ok_or_else(|| if os::elevated() { "Windows protects this program, so it can't be edited.".to_string() } else { "admin:Windows needs administrator rights to edit this program.".to_string() })?;
     *P.lock().map_err(|_| "busy")? = Some(Att { pid, p: Arc::new(p) });
     *FZ.lock().map_err(|_| "busy")? = Some(HashMap::new());
+    *RANGE.lock().map_err(|_| "busy")? = Some(HashMap::new());
     if let Ok(mut s) = S.lock() { *s = Session { c: Cands::None, capped: false }; }
     FREEZER.call_once(|| { std::thread::spawn(|| loop {
         std::thread::sleep(std::time::Duration::from_millis(100));
         let Ok(p) = proc_() else { continue };
         if let Ok(g) = FZ.lock() { for (a, b) in g.iter().flatten() { p.write(*a, b); } }
+        if let Ok(g) = RANGE.lock() {
+            for (a, (s, lo, hi)) in g.iter().flatten() {
+                if let Some(b) = read_show(&p, *a, *s).parse().ok().and_then(|v| outside(v, lo, hi)) { p.write(*a, b); }
+            }
+        }
     }); });
     Ok(Attached { bits: if os::is32(pid) { 32 } else { 64 }, exe })
 }
@@ -619,6 +636,7 @@ pub fn live_attach(pid: u32) -> Result<Attached, String> {
 pub fn live_detach() {
     if let Ok(mut g) = P.lock() { *g = None; }
     if let Ok(mut g) = FZ.lock() { *g = None; }
+    if let Ok(mut g) = RANGE.lock() { *g = None; }
     if let Ok(mut s) = S.lock() { *s = Session { c: Cands::None, capped: false }; }
 }
 
@@ -735,6 +753,24 @@ pub fn live_freeze(addr: String, kind: String, on: bool) -> Result<(), String> {
     let mut b = vec![0u8; s.size()];
     if !p.read(a, &mut b) { return Err("Could not read that address.".into()); }
     f.insert(a, b);
+    Ok(())
+}
+
+/// Keep a number at least `min` and at most `max` (either may be empty); both empty removes it.
+#[tauri::command]
+pub fn live_range(addr: String, kind: String, min: Option<String>, max: Option<String>) -> Result<(), String> {
+    let (a, s) = (hex(&addr)?, Spec::parse(&kind)?);
+    if matches!(s.k, Utf8 | Utf16 | Aob) { return Err("Only numbers can be kept in a range.".into()); }
+    let bound = |v: Option<String>| -> Result<Bound, String> {
+        let Some(v) = v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else { return Ok(None) };
+        let n: f64 = v.parse().map_err(|_| format!("{v} is not a number."))?;
+        Ok(Some((n, encode(s, &v)?)))
+    };
+    let (lo, hi) = (bound(min)?, bound(max)?);
+    if let (Some(l), Some(h)) = (&lo, &hi) { if l.0 > h.0 { return Err("The lowest is above the highest.".into()); } }
+    let mut g = RANGE.lock().map_err(|_| "busy")?;
+    let r = g.as_mut().ok_or("Pick a running game first.")?;
+    if lo.is_none() && hi.is_none() { r.remove(&a); } else { r.insert(a, (s, lo, hi)); }
     Ok(())
 }
 
@@ -977,6 +1013,16 @@ mod tests {
     use super::*;
     fn sp(s: &str) -> Spec { Spec::parse(s).unwrap() }
     fn r(mode: &str, s: &str, v: &str) -> Rule { rule(mode, sp(s), v, "", false).unwrap().1 }
+
+    #[test]
+    fn range_pulls_back_inside() {
+        let (lo, hi): (Bound, Bound) = (Some((100.0, vec![1])), Some((999.0, vec![2])));
+        assert_eq!(outside(50.0, &lo, &hi), Some(&[1u8][..]));
+        assert_eq!(outside(5000.0, &lo, &hi), Some(&[2u8][..]));
+        assert_eq!(outside(500.0, &lo, &hi), None);
+        assert_eq!(outside(-1.0, &None, &hi), None);
+        assert_eq!(show(sp("i32"), &encode(sp("i32"), "100").unwrap()).parse::<f64>().unwrap(), 100.0); // freezer compares what read_show prints
+    }
 
     #[test]
     fn types_and_values() {

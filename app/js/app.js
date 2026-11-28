@@ -7,6 +7,7 @@ let file = null, doc = null, fmt = null, unsaved = false;
 let chain = [];            // [{label, node}] from the root to the current page
 let view = 'start';        // start | page | search | changes | live
 let lastPage = null;
+const picked = new Map();  // edit id -> {t, get, apply}: rows ticked for a bulk change
 const edits = new Map();   // edit id -> {where, orig, get, set, t}
 
 // ---- small DOM helpers (all save data goes in as text, never HTML) ----
@@ -84,7 +85,7 @@ async function parseFile(forced) {
   for (const f of order) {
     try { doc = await f.open(bytes, name, ctx); fmt = f; break; } catch (e) { error = e; }
   }
-  edits.clear(); unsaved = false; chain = []; compare = null; $('search').value = ''; banner('');
+  edits.clear(); picked.clear(); unsaved = false; chain = []; compare = null; $('search').value = ''; banner('');
   if (!doc) { view = 'start'; banner(`“${name}” could not be read as ${forced ? order[0].label : 'any supported format'}: ${error?.message}`); return renderAll(); }
   view = 'page';
   message(fmt.id === 'raw' ? 'Unknown format: search for a number from the game.' : '');
@@ -181,7 +182,16 @@ function fieldRow(label, holder, key, where, loc) {
   }
   valWrap.append(input, err);
   cell.append(valWrap);
-  tr.append(el('td', { class: 'name' }, label, loc ? el('span', { class: 'loc' }, loc) : null), cell,
+  const api = { t, get, apply: raw => {
+    const nv = t === 'bool' ? /^(on|true|yes|1)$/i.test(raw.trim()) : parseValue(box || { v: get() }, t, raw);
+    commit(nv); ok(input);
+    if (t === 'bool') input.checked = !!nv; else input.value = String(nv);
+  } };
+  if (picked.has(id)) picked.set(id, api);
+  const pick = t === 'ro' ? null : el('input', { type: 'checkbox', class: 'check', checked: picked.has(id), 'aria-label': `Select ${label}`,
+    onchange: () => { if (pick.checked) picked.set(id, api); else picked.delete(id); tr.classList.toggle('picked', pick.checked); editSync(); } });
+  tr.classList.toggle('picked', picked.has(id));
+  tr.append(el('td', { class: 'pick' }, pick), el('td', { class: 'name' }, label, loc ? el('span', { class: 'loc' }, loc) : null), cell,
     el('td', { class: 'type' }, TYPE[t] || t), act);
   sync();
   return tr;
@@ -211,8 +221,45 @@ const kindText = node => (node[LABEL] ? `${node[LABEL]} · ` : '') + countText(n
 function tip(text) { return el('aside', { class: 'tip' }, el('b', {}, 'Tip'), el('p', {}, text)); }
 
 const COLS = { Field: 'c-name', 'Game engine': 'c-name', Game: 'c-name', File: 'c-name', Type: 'c-type', Changed: 'c-type', Opened: 'c-type', '': 'c-act' };
-const thead = head => el('thead', {}, el('tr', {}, head.map(h => el('th', { scope: 'col', class: COLS[h] }, h))));
+const thead = head => el('thead', {}, el('tr', {}, head.map(h => el('th', { scope: 'col', class: typeof h === 'string' ? COLS[h] : 'c-pick' }, h))));
 function table(head, rows) { return el('table', {}, thead(head), el('tbody', {}, rows)); }
+
+// ---- bulk change: tick fields, then set them all, or add to / multiply them ----
+function pickVisible() {
+  const all = el('input', { type: 'checkbox', class: 'check', 'aria-label': 'Select all shown', onchange: () => {
+    for (const b of $('page').querySelectorAll('tbody td.pick input')) if (b.checked !== all.checked) { b.checked = all.checked; b.onchange(); }
+  } });
+  return all;
+}
+function editBar() { const bar = el('div', { class: 'live-bar live-bulk edit-bulk', role: 'group', 'aria-label': 'Selected fields' }); editSync(bar); return bar; }
+// shortcut: Add / Times on whole numbers above 2^53 lose precision, fine for game values
+function editSync(bar = $('page').querySelector('.edit-bulk')) {
+  if (!bar) return;
+  bar.hidden = !picked.size;
+  if (!picked.size) return bar.replaceChildren();
+  const v = el('input', { type: 'text', class: 'live-input short', placeholder: 'Value or amount', 'aria-label': 'Value or amount for the selected fields', spellcheck: 'false' });
+  const run = (what, calc) => {
+    const raw = v.value.trim();
+    if (!raw) return v.focus();
+    let done = 0, bad = 0;
+    for (const r of picked.values()) {
+      try { const nv = calc(r, raw); if (nv == null) { bad++; continue; } r.apply(String(nv)); done++; } catch { bad++; }
+    }
+    message(`${what} ${plural(done, 'field')}${bad ? `; ${bad} skipped (wrong type or out of range)` : ''}.`);
+  };
+  const num = (r, raw, f) => {
+    const d = Number(raw);
+    if (!['int', 'num', 'float'].includes(r.t) || Number.isNaN(d)) return null;
+    const n = f(Number(r.get()), d);
+    return r.t === 'int' ? Math.round(n) : n;
+  };
+  v.onkeydown = e => { if (e.key === 'Enter') run('Changed', (r, raw) => raw); };
+  bar.replaceChildren(el('b', {}, `${picked.size} selected`), v,
+    el('button', { class: 'btn primary', onclick: () => run('Changed', (r, raw) => raw) }, icon('check'), 'Set all'),
+    el('button', { class: 'btn dark', title: 'Add the amount to each; a minus number takes away', onclick: () => run('Added to', (r, raw) => num(r, raw, (a, b) => a + b)) }, 'Add'),
+    el('button', { class: 'btn dark', title: 'Multiply each by the amount', onclick: () => run('Multiplied', (r, raw) => num(r, raw, (a, b) => a * b)) }, 'Times'),
+    el('button', { class: 'link', onclick: () => { picked.clear(); for (const b of $('page').querySelectorAll('td.pick input')) b.checked = false; $('page').querySelectorAll('tr.picked').forEach(t => t.classList.remove('picked')); editSync(); } }, 'Clear'));
+}
 
 function pageView() {
   const node = chain.length ? chain[chain.length - 1].node : doc.root;
@@ -228,7 +275,7 @@ function pageView() {
     for (const [label, h, k] of kids.slice(shown, shown + PAGE)) {
       const v = h[k];
       tbody.append(isContainer(v)
-        ? el('tr', {}, el('td', { class: 'name' }, label), el('td', {}, el('button', { class: 'link', onclick: () => go([...chain, { label, node: v }]) }, `Open ${countText(v)}`, icon('right'))),
+        ? el('tr', {}, el('td', { class: 'pick' }), el('td', { class: 'name' }, label), el('td', {}, el('button', { class: 'link', onclick: () => go([...chain, { label, node: v }]) }, `Open ${countText(v)}`, icon('right'))),
           el('td', { class: 'type' }, v[LABEL] || (Array.isArray(v) ? 'List' : 'Group')), el('td', { class: 'act' }))
         : fieldRow(label, h, k, [...chain.map(c => c.label), label].join(' › ')));
     }
@@ -236,8 +283,9 @@ function pageView() {
     more.replaceChildren(shown < kids.length ? el('button', { class: 'btn dark', onclick: addRows }, `Show ${Math.min(PAGE, kids.length - shown)} more of ${kids.length.toLocaleString()}`) : '');
   };
   addRows();
+  sheet.append(editBar());
   sheet.append(kids.length
-    ? el('table', {}, thead(['Field', 'Value', 'Type', '']), tbody)
+    ? el('table', {}, thead([pickVisible(), 'Field', 'Value', 'Type', '']), tbody)
     : el('div', { class: 'empty' }, el('h2', {}, 'Nothing in here'), el('p', {}, 'This group is empty in the save.')), more);
   return [band(title, [chain.length ? crumbs() : el('span', {}, fmt.label), el('span', {}, kindText(node))], sectionColor()), sheet];
 }
@@ -264,7 +312,7 @@ function searchView(q) {
     el('p', {}, 'Check the number on screen, or search part of a name instead, like gold or hp.')));
   else {
     if (hits.length >= 500) sheet.append(tip('Showing the first 500 matches. Add another word or the exact number to narrow it down.'));
-    sheet.append(table(['Field', 'Value', 'Type', ''], hits.map(x => {
+    sheet.append(editBar(), table([pickVisible(), 'Field', 'Value', 'Type', ''], hits.map(x => {
       const row = fieldRow(x.label, x.h, x.k, [...x.at.map(a => a.label), x.label].join(' › '), x.at.map(a => a.label).join(' › ') || null);
       if (x.at.length) {
         const loc = row.querySelector('.loc');

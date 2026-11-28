@@ -83,7 +83,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             read_file, write_file, open_dialog, save_dialog, startup_file, saves::find_saves, hotkeys::live_hotkeys, hotkeys::live_compact,
             content::update_check, content::update_apply, content::shell_update,
-            live::live_processes, live::live_attach, live::live_detach, live::live_scan, live::live_read, live::live_write, live::live_freeze, live::live_keep, live::live_pid, live::live_progress, live::live_cancel, live::live_elevate, live::live_values, live::live_by_name, live::live_locate, live::live_signature, live::live_resolve, live::live_paths, live::live_paths_still
+            live::live_processes, live::live_attach, live::live_detach, live::live_scan, live::live_read, live::live_write, live::live_freeze, live::live_range, live::live_keep, live::live_pid, live::live_progress, live::live_cancel, live::live_elevate, live::live_values, live::live_by_name, live::live_locate, live::live_signature, live::live_resolve, live::live_paths, live::live_paths_still
         ])
         .run(ctx)
         .expect("error while running Save Editor");

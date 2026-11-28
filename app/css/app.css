@@ -15,7 +15,7 @@
   --paper: #f4f1ea; --stripe: #ebe6da; --rule: #d6d0c2; --ink: #111; --ink-2: #4a463f; --ink-3: #6a655b; --white: #fff;
   --red: #d42a21; --red-ink: #b3211a; --red-tint: #fbe9e6; --hl: #ffe066;
   /* surface: inputs and cards; bar: the black header bands; on-bar: text on them */
-  --surface: #fff; --bar: #111; --on-bar: #fff; --focus: var(--focus);
+  --surface: #fff; --bar: #111; --on-bar: #fff; --focus: #1f5fbf;
   --sec: var(--bar);
   --narrow: 72%;
   --ease: cubic-bezier(.16, 1, .3, 1);
@@ -117,7 +117,7 @@ body {
 .tip p { margin: 0; }
 
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-th.c-name { width: 30%; } th.c-type { width: 150px; } th.c-act { width: 104px; }
+th.c-name { width: 30%; } th.c-type { width: 150px; } th.c-act { width: 104px; } th.c-pick { width: 44px; }
 th { background: var(--bar); color: var(--on-bar); text-align: left; padding: 7px 12px; position: sticky; top: 0; z-index: 1; }
 td { padding: 6px 12px; border-bottom: 1px solid var(--rule); vertical-align: middle; }
 tbody tr:nth-child(odd) td { background: var(--stripe); }
@@ -229,6 +229,11 @@ td.act .link + .link { margin-left: 14px; }
 .live-saved { margin: 28px 0 10px; }
 .live-saved .live-h { margin: 0 auto 0 0; }
 tr.here td { background: var(--hl) !important; color: #111; }
+td.pick { width: 1%; padding-right: 0; }
+tr.picked td { background: var(--red-tint) !important; }
+.live-bulk { position: sticky; top: 0; z-index: 2; background: var(--surface); border: 1px solid var(--rule); padding: 8px 10px; margin: 8px 0; }
+tr.grp th { position: static; text-align: left; padding: 14px 10px 6px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); background: transparent; border-bottom: 2px solid var(--ink); }
+.mini-grp { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); margin: 10px 0 2px; }
 tr.here td .loc { color: #333; }
 body.compact { grid-template-rows: 0 auto 1fr 0; }
 body.compact .top, body.compact .contents, body.compact .status { display: none; }

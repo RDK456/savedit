@@ -1,7 +1,7 @@
 // Live game: pick a running program, find a value in its memory, change or lock it while it runs.
 const live = { procs: null, all: false, filter: '', pid: null, name: '', exe: '', bits: 64, kind: 'i32', mode: 'exact', value: '', value2: '', be: false, ci: true, mapped: false,
   res: null, busy: false, busyText: '', prog: 0, err: '', timer: 0, verdict: {}, tags: null, near: null, entries: [], guide: false,
-  around: null, keys: [], keyCount: 0, compact: false };
+  around: null, keys: [], keyCount: 0, compact: false, pick: new Set(), epick: new Set(), undo: [] };
 const LIVE_KINDS = [['i32', 'Whole number, 4 bytes (most games)'], ['any', 'Any number type'], ['f32', 'Decimal (float)'], ['f64', 'Decimal (double)'],
   ['i16', 'Whole number, 2 bytes'], ['u8', 'Whole number, 1 byte'], ['i64', 'Whole number, 8 bytes'], ['u32', 'Positive whole number, 4 bytes'],
   ['u16', 'Positive whole number, 2 bytes'], ['u64', 'Positive whole number, 8 bytes'], ['i8', 'Signed number, 1 byte'],
@@ -59,7 +59,7 @@ const keyName = i => live.keys.includes(i + 1) ? `Ctrl+Alt+${i + 1}` : '';
 // ---- sharing saved values: a file per game, without addresses (they change every run) ----
 const exeName = () => (live.exe || live.name || 'game').split(/[\\/]/).pop();
 async function exportEntries() {
-  const text = JSON.stringify({ app: 'savedit', game: exeName(), entries: live.entries.map(({ addr, value, note, unsure, frozen, lockValue, ...e }) => e) }, null, 1);
+  const text = JSON.stringify({ app: 'savedit', game: exeName(), entries: live.entries.map(({ addr, value, note, unsure, frozen, lockValue, min, max, ...e }) => e) }, null, 1);
   try {
     const name = `${exeName().replace(/\.exe$/i, '')} values.json`;
     const path = await call('save_dialog', { current: name });
@@ -75,7 +75,7 @@ async function importEntries() {
     const data = JSON.parse(new TextDecoder().decode(f.bytes));
     if (data?.app !== 'savedit' || !Array.isArray(data.entries)) throw Error('this is not a Save Editor values file');
     const same = (a, b) => a.name === b.name && a.kind === b.kind;
-    const add = data.entries.filter(x => typeof x?.kind === 'string' && typeof x?.name === 'string' && !live.entries.some(e => same(e, x))).map(x => ({ ...x, frozen: false }));
+    const add = data.entries.filter(x => typeof x?.kind === 'string' && typeof x?.name === 'string' && !live.entries.some(e => same(e, x))).map(({ min, max, ...x }) => ({ ...x, frozen: false }));
     live.entries.push(...add);
     saveEntries();
     message(`Imported ${plural(add.length, 'value')}${data.game && data.game.toLowerCase() !== exeName().toLowerCase() ? ` made for ${data.game}` : ''}.`);
@@ -128,7 +128,7 @@ async function setCompact(on) {
 function compactView() {
   const sheet = el('div', { class: 'sheet compact-sheet' });
   if (!live.entries.length) sheet.append(el('p', { class: 'more' }, 'No saved values yet. Go back to the full window and Save some.'));
-  for (const [i, e] of live.entries.entries()) sheet.append(el('div', { class: 'mini' },
+  for (const [i, e] of live.entries.entries()) sheet.append(live.entries.some(x => x.group) && (i === 0 || (e.group || '') !== (live.entries[i - 1].group || '')) ? el('h2', { class: 'mini-grp' }, e.group || 'No group') : '', el('div', { class: 'mini' },
     el('div', { class: 'mini-name' }, e.name, keyName(i) ? el('span', { class: 'live-sub' }, keyName(i)) : null),
     e.addr && !e.unsure ? valueBox(e.addr, e.kind, e.value ?? '', 'data-entry', v => { if (e.frozen) { e.lockValue = v; saveEntries(); } }) : el('span', { class: 'live-sub' }, e.unsure ? 'Not sure: check in the full window' : 'Not found'),
     e.addr && !e.unsure ? lockBox(e.addr, e.kind, e.frozen, on => { e.frozen = on; e.lockValue = on ? e.value : null; saveEntries(); }) : el('span')));
@@ -174,6 +174,7 @@ function findAgain(e) {
 async function confirmEntry(e) {
   Object.assign(e, { unsure: false, last: e.value ?? e.last });
   if (e.frozen) { if (e.lockValue != null) await call('live_write', { addr: e.addr, kind: e.kind, value: e.lockValue }).catch(() => {}); await call('live_freeze', { addr: e.addr, kind: e.kind, on: true }).catch(() => {}); }
+  if (e.min || e.max) await setRange(e, e.min, e.max).catch(() => {});
   saveEntries();
   renderLive();
 }
@@ -186,6 +187,7 @@ async function resolveEntries() {
         const a = await call('live_by_name', { name: e.label.split(' (')[0], kind: e.kind, value: e.last }).catch(() => []); // label: name (Unreal object)
         if (a.length === 1) Object.assign(e, { addr: a[0], unsure: false });
       }
+      if ((e.min || e.max) && !e.unsure) await setRange(e, e.min, e.max);
       if (e.frozen && !e.unsure) { if (e.lockValue != null) await call('live_write', { addr: e.addr, kind: e.kind, value: e.lockValue }); await call('live_freeze', { addr: e.addr, kind: e.kind, on: true }); }
     } catch (x) { e.addr = null; e.note = String(x); }
   }
@@ -205,6 +207,7 @@ async function attach(p) {
   if (live.entries.length) resolveEntries();
 }
 async function detach() {
+  live.pick.clear(); live.epick.clear(); live.undo = [];
   clearInterval(live.timer);
   if (live.compact) await setCompact(false);
   await call('live_detach');
@@ -243,7 +246,7 @@ async function guideStep(mode) {
   q('#liveMode').value = mode;
   await scan(false);
 }
-function newScan() { Object.assign(live, { guide: false, refind: null, res: null, err: '', verdict: {}, near: null, mode: 'exact', value: '', value2: '' }); renderLive(); q('#liveValue')?.focus(); }
+function newScan() { live.pick.clear(); Object.assign(live, { guide: false, refind: null, res: null, err: '', verdict: {}, near: null, mode: 'exact', value: '', value2: '' }); renderLive(); q('#liveValue')?.focus(); }
 
 // ---- telling the real value from copies ----
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -344,6 +347,7 @@ function valueBox(addr, kind, value, attr, after) {
   input.onchange = async () => {
     try {
       const want = input.value; // the 1 s refresh may overwrite the box meanwhile
+      await keepOld([{ addr, kind }]);
       await call('live_write', { addr, kind, value: want }); err.hidden = true; input.removeAttribute('aria-invalid'); message(`Wrote ${input.value} at ${addr}.`); after?.(input.value);
       await sleep(600); // a display copy is put back by the game at once
       const [now] = await call('live_values', { items: [[addr, kind]] });
@@ -362,6 +366,81 @@ function lockBox(addr, kind, on, after) {
     onchange: async () => { try { await call('live_freeze', { addr, kind, on: lock.checked }); after?.(lock.checked); } catch (e) { lock.checked = !lock.checked; message(String(e)); } } });
   return lock;
 }
+// multi-select: tick rows, then set, lock or unlock them all at once
+function pickBox(set, addr) {
+  return el('input', { type: 'checkbox', class: 'check', checked: set.has(addr), 'aria-label': `Select ${addr}`, onchange: e => { if (e.target.checked) set.add(addr); else set.delete(addr); renderLive(); } });
+}
+function pickAll(set, addrs) {
+  const all = addrs.length > 0 && addrs.every(a => set.has(a));
+  return el('input', { type: 'checkbox', class: 'check', checked: all, 'aria-label': 'Select all', onchange: () => { addrs.forEach(a => all ? set.delete(a) : set.add(a)); renderLive(); } });
+}
+/** Bar for the ticked rows ({addr, kind, e?}); `extra(input, run)` adds buttons that may read the bar's input. */
+function bulkBar(set, rows, extra) {
+  if (!rows.length) return null;
+  const run = async (what, fn) => {
+    let bad = 0;
+    for (const [i, r] of rows.entries()) await fn(r, i).catch(() => bad++);
+    message(`${what} ${plural(rows.length - bad, 'value')}${bad ? `; ${bad} skipped (not a number, or the address is gone)` : ''}.`);
+    if (rows.some(r => r.e)) saveEntries();
+    renderLive();
+  };
+  const v = el('input', { type: 'text', class: 'live-input short', placeholder: 'Value or amount', 'aria-label': 'Value or amount for the selected rows', spellcheck: 'false' });
+  const write = async (what, calc) => {
+    const cur = await keepOld(rows);
+    run(what, async (r, i) => {
+      const want = calc(cur[i], r);
+      await call('live_write', { addr: r.addr, kind: r.kind, value: want });
+      if (r.e?.frozen) r.e.lockValue = want;
+    });
+  };
+  const setAll = () => { const want = v.value.trim(); if (!want) return v.focus(); write(`Set ${want} on`, () => want); };
+  // shortcut: Add / Times work on the number shown, so a scaled type (x100) changes by the shown amount
+  const math = (what, f) => {
+    const d = Number(v.value.trim());
+    if (!v.value.trim() || Number.isNaN(d)) return v.focus();
+    write(what, (cur, r) => {
+      if (textKind(r.kind) || cur == null || cur === '?' || Number.isNaN(Number(cur))) throw Error('not a number');
+      const n = f(Number(cur), d);
+      return String(/^f/.test(base(r.kind)) ? n : Math.round(n));
+    });
+  };
+  v.onkeydown = e => { if (e.key === 'Enter') setAll(); };
+  const lock = on => run(on ? 'Locked' : 'Unlocked', async r => { await call('live_freeze', { addr: r.addr, kind: r.kind, on }); r.frozen = on; if (r.e) { r.e.frozen = on; r.e.lockValue = on ? r.e.value : null; } });
+  return el('div', { class: 'live-bar live-bulk', role: 'group', 'aria-label': 'Selected rows' }, el('b', {}, `${rows.length} selected`), v,
+    el('button', { class: 'btn primary', onclick: setAll }, icon('check'), 'Set all'),
+    el('button', { class: 'btn dark', title: 'Add the amount to each; a minus number takes away', onclick: () => math('Added to', (a, b) => a + b) }, 'Add'),
+    el('button', { class: 'btn dark', title: 'Multiply each by the amount', onclick: () => math('Multiplied', (a, b) => a * b) }, 'Times'),
+    el('button', { class: 'btn dark', onclick: () => lock(true) }, 'Lock all'),
+    el('button', { class: 'btn dark', onclick: () => lock(false) }, 'Unlock all'),
+    ...(extra ? extra(v, run) : []),
+    el('button', { class: 'link', onclick: () => { set.clear(); renderLive(); } }, 'Clear'));
+}
+// ---- undo: the values before each change, newest last ----
+async function keepOld(items) {
+  const old = await call('live_values', { items: items.map(r => [r.addr, r.kind]) }).catch(() => []);
+  const batch = items.map((r, i) => ({ addr: r.addr, kind: r.kind, value: old[i] })).filter(x => x.value != null && x.value !== '?');
+  if (batch.length) { live.undo.push(batch); live.undo.splice(0, live.undo.length - 30); }
+  const b = $('page').querySelector('#liveUndo'); if (b) b.hidden = !live.undo.length;
+  return old;
+}
+async function liveUndo() {
+  const b = live.undo.pop();
+  if (!b) return;
+  let bad = 0;
+  for (const x of b) {
+    await call('live_write', x).catch(() => bad++);
+    const e = live.entries.find(e => e.addr === x.addr && e.frozen);
+    if (e) e.lockValue = x.value;
+  }
+  saveEntries();
+  message(`Put back ${plural(b.length - bad, 'value')}${bad ? `; ${bad} could not be written` : ''}.`);
+  renderLive();
+}
+document.addEventListener('keydown', e => {
+  if (view === 'live' && live.pid && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) { e.preventDefault(); liveUndo(); }
+});
+// "keep at least / at most": the app pulls the value back whenever the game moves it outside
+const setRange = (e, min, max) => call('live_range', { addr: e.addr, kind: e.kind, min: min || null, max: max || null });
 const opt = (list, cur) => list.map(([k, l]) => el('option', { value: k, selected: k === cur }, l));
 const toggle = (id, label, on, title) => el('label', { class: 'live-opt', title }, el('input', { type: 'checkbox', class: 'check', id, checked: on }), label);
 
@@ -432,7 +511,8 @@ function liveView() {
     r && r.count === 1 && !live.near ? el('button', { class: 'btn dark', onclick: () => nextTo(r.hits[0].addr) }, icon('right'), 'Find a value next to it') : null,
     Object.keys(live.verdict).length ? el('button', { class: 'btn dark', disabled: live.busy, onclick: hideCopies }, icon('x'), 'Hide copies') : null,
     r && r.count && !live.tags && live.kind !== 'any' && r.hits.every(h => (live.verdict[h.addr]?.score ?? 1) <= 0) ? el('button', { class: 'btn dark', disabled: live.busy, title: 'Every match is a copy. Search all number types and scales for the value the copies show', onclick: hiddenSource }, icon('search'), 'Look for the hidden source') : null,
-    r ? el('button', { class: 'btn dark', disabled: live.busy || !!live.tags, onclick: newScan }, icon('refresh'), 'New scan') : null));
+    r ? el('button', { class: 'btn dark', disabled: live.busy || !!live.tags, onclick: newScan }, icon('refresh'), 'New scan') : null,
+    el('button', { id: 'liveUndo', class: 'btn dark', hidden: !live.undo.length, title: 'Put back the values from before your last change (Ctrl+Z)', onclick: liveUndo }, icon('undo'), 'Undo change')));
   if (!r) sheet.append(el('div', { class: 'live-bar live-opts' },
     text ? (live.kind === 'aob' ? null : toggle('liveCi', 'Ignore upper/lower case', live.ci)) : toggle('liveBe', 'Big-endian (consoles, emulators)', live.be, 'Byte order used by PowerPC consoles and some emulators'),
     toggle('liveMapped', 'Include shared memory', live.mapped, 'Also search memory shared with other programs; emulators often keep the game there. Slower.')));
@@ -455,13 +535,18 @@ function liveView() {
   else if (live.busy) sheet.append(el('p', { class: 'more', role: 'status' }, live.busyText));
   else if (r && r.hits.length) {
     const any = new Set(r.hits.map(h => base(h.kind) + scaleOf(h.kind))).size > 1 || live.kind === 'any';
-    sheet.append(table([r.hits.some(h => h.label) ? 'Name' : 'Address', any ? 'Type' : null, 'Value', 'Lock', '', 'Is it the one?'].filter(x => x !== null), [...r.hits].sort((a, b) => (live.verdict[b.addr]?.score ?? 0.5) - (live.verdict[a.addr]?.score ?? 0.5)).map(h => {
+    const picked = r.hits.filter(h => live.pick.has(h.addr));
+    sheet.append(bulkBar(live.pick, picked, live.refind ? null : () => [el('button', { class: 'btn dark', onclick: async () => {
+      for (const h of picked) if (!live.entries.some(e => e.addr === h.addr)) await addEntry(h).catch(() => {});
+      live.pick.clear(); renderLive();
+    } }, icon('download'), 'Save all')]) || '');
+    sheet.append(table([pickAll(live.pick, r.hits.map(h => h.addr)), r.hits.some(h => h.label) ? 'Name' : 'Address', any ? 'Type' : null, 'Value', 'Lock', '', 'Is it the one?'].filter(x => x !== null), [...r.hits].sort((a, b) => (live.verdict[b.addr]?.score ?? 0.5) - (live.verdict[a.addr]?.score ?? 0.5)).map(h => {
       const v = live.verdict[h.addr], tag = live.tags?.[h.addr];
       const test = el('div', { class: 'ask' }, tag ? el('span', { class: 'verdict best' }, `Tagged ${tag.t}`) : null,
         v ? el('span', { class: v.score >= 3 ? 'verdict best' : v.score <= 0 ? 'verdict no' : 'verdict' }, v.note) : null,
         r.count === 1 && !(v?.score <= 0) ? el('span', { class: 'verdict best' }, 'This is the one') : null);
       const saved = live.entries.some(e => e.addr === h.addr);
-      return el('tr', {}, el('td', { class: 'name mono' }, h.label ? el('div', {}, el('div', {}, h.label), el('div', { class: 'live-sub' }, h.addr)) : h.addr), any ? el('td', { class: 'live-sub' }, `${SHORT[base(h.kind)]} ${scaleOf(h.kind)}`.trim()) : null,
+      return el('tr', { class: live.pick.has(h.addr) ? 'picked' : null }, el('td', { class: 'pick' }, pickBox(live.pick, h.addr)), el('td', { class: 'name mono' }, h.label ? el('div', {}, el('div', {}, h.label), el('div', { class: 'live-sub' }, h.addr)) : h.addr), any ? el('td', { class: 'live-sub' }, `${SHORT[base(h.kind)]} ${scaleOf(h.kind)}`.trim()) : null,
         el('td', {}, valueBox(h.addr, h.kind, h.value, 'data-addr')), el('td', {}, lockBox(h.addr, h.kind, h.frozen)),
         el('td', { class: 'act' }, live.refind ? el('button', { class: 'link', onclick: () => addEntry(h) }, `Use for ${live.refind.name}`)
           : el('button', { class: 'link', disabled: saved, onclick: () => addEntry(h) }, saved ? 'Saved' : 'Save'),
@@ -475,9 +560,38 @@ function liveView() {
     live.entries.length ? el('button', { class: 'btn dark', onclick: exportEntries }, icon('download'), 'Export') : null,
     el('button', { class: 'btn dark', onclick: importEntries }, icon('open'), 'Import')));
   if (!live.entries.length) sheet.append(el('p', { class: 'more' }, 'Save a value to find it again next time, lock it with Ctrl+Alt+1 to 9 while you play, or import a values file someone shared.'));
-  if (live.entries.length) sheet.append(table(['Name', 'Type', 'Where', 'Value', 'Lock', ''], live.entries.map((e, i) => {
+  const found = live.entries.filter(e => e.addr), epicked = found.filter(e => live.epick.has(e.addr));
+  if (epicked.length) sheet.append(bulkBar(live.epick, epicked.map(e => ({ addr: e.addr, kind: e.kind, e })), (v, run) => {
+    const range = which => {
+      const want = v.value.trim();
+      if (which && (!want || Number.isNaN(Number(want)))) return v.focus();
+      run(which === 'min' ? `Keeping at least ${want}:` : which ? `Keeping at most ${want}:` : 'No limits on', async r => {
+        const min = which === 'min' ? want : which ? r.e.min : null, max = which === 'max' ? want : which ? r.e.max : null;
+        await setRange(r.e, min, max); Object.assign(r.e, { min: min || null, max: max || null });
+      });
+    };
+    return [
+      el('button', { class: 'btn dark', title: 'The game can raise it, but it never drops below the amount', onclick: () => range('min') }, 'Keep at least'),
+      el('button', { class: 'btn dark', title: 'The game can lower it, but it never goes above the amount', onclick: () => range('max') }, 'Keep at most'),
+      epicked.some(e => e.min || e.max) ? el('button', { class: 'btn dark', onclick: () => range(null) }, 'No limits') : null,
+      el('button', { class: 'btn dark', title: 'Put them in a group named by the box; an empty box takes them out', onclick: () => {
+        const g = v.value.trim();
+        for (const e of epicked) e.group = g || undefined;
+        const order = [...new Set(live.entries.map(e => e.group || ''))]; // keep groups together, in the order they first appear
+        live.entries = order.flatMap(n => live.entries.filter(e => (e.group || '') === n));
+        live.epick.clear(); saveEntries();
+        message(g ? `Moved ${plural(epicked.length, 'value')} to ${g}.` : `Took ${plural(epicked.length, 'value')} out of their group.`);
+        renderLive();
+      } }, 'Group'),
+      el('button', { class: 'btn dark', onclick: async () => {
+        for (const e of epicked) { if (e.frozen) await call('live_freeze', { addr: e.addr, kind: e.kind, on: false }).catch(() => {}); if (e.min || e.max) await setRange(e).catch(() => {}); }
+        live.entries = live.entries.filter(e => !epicked.includes(e)); live.epick.clear(); saveEntries(); renderLive();
+      } }, icon('x'), 'Remove')].filter(Boolean);
+  }));
+  const grouped = live.entries.some(e => e.group), newGroup = i => grouped && (i === 0 || (live.entries[i].group || '') !== (live.entries[i - 1].group || ''));
+  if (live.entries.length) sheet.append(table([pickAll(live.epick, found.map(e => e.addr)), 'Name', 'Type', 'Where', 'Value', 'Lock', ''], live.entries.flatMap((e, i) => {
     const name = el('input', { type: 'text', value: e.name, 'aria-label': 'Name', spellcheck: 'false', onchange: () => { e.name = name.value; saveEntries(); } });
-    return el('tr', {}, el('td', {}, el('div', { class: 'val' }, name)), el('td', { class: 'live-sub' }, `${SHORT[base(e.kind)]} ${scaleOf(e.kind)}`.trim()),
+    return [newGroup(i) ? el('tr', { class: 'grp' }, el('th', { colspan: 7, scope: 'colgroup' }, e.group || 'No group')) : null, el('tr', { class: e.addr && live.epick.has(e.addr) ? 'picked' : null }, el('td', { class: 'pick' }, e.addr ? pickBox(live.epick, e.addr) : null), el('td', {}, el('div', { class: 'val' }, name)), el('td', { class: 'live-sub' }, `${SHORT[base(e.kind)]} ${scaleOf(e.kind)}`.trim()),
       el('td', { class: 'live-sub mono', title: e.module ? 'Same place every run' : e.paths?.length ? `Found through ${plural(e.paths.length, 'pointer path')} from the game’s code` : 'Found again by the bytes around it' },
         e.addr ? el('div', { class: 'ask' }, e.module ? `${e.module}+${e.offset}` : e.paths?.length ? `${e.paths[0].module}${e.paths[0].module.startsWith('THREADSTACK') ? '-' : '+'}${e.paths[0].offset} → ${e.paths[0].offs.length} ${e.paths[0].offs.length === 1 ? 'jump' : 'jumps'}` : e.addr,
           null)
@@ -485,10 +599,12 @@ function liveView() {
       el('td', {}, e.addr ? valueBox(e.addr, e.kind, e.value ?? '', 'data-entry', v => { if (e.frozen) { e.lockValue = v; saveEntries(); } }) : null,
         e.unsure ? el('p', { class: 'live-note', role: 'note' }, 'Not sure this is it. Does the game show this number? ', el('button', { class: 'link', onclick: () => confirmEntry(e) }, 'Yes, it’s right'), ' or Find again.') : null),
       el('td', {}, e.addr ? el('div', { class: 'ask' }, lockBox(e.addr, e.kind, e.frozen, on => { e.frozen = on; e.lockValue = on ? q(`input[data-entry="${e.addr}"]`)?.value : null; saveEntries(); }),
-        keyName(i) ? el('span', { class: 'live-sub', title: 'Locks or unlocks it while you play' }, keyName(i)) : null) : null),
+        keyName(i) ? el('span', { class: 'live-sub', title: 'Locks or unlocks it while you play' }, keyName(i)) : null,
+        e.min ? el('span', { class: 'verdict', title: 'Never drops below this' }, `≥ ${e.min}`) : null,
+        e.max ? el('span', { class: 'verdict', title: 'Never goes above this' }, `≤ ${e.max}`) : null) : null),
       el('td', { class: 'act' }, e.addr ? el('button', { class: 'link', title: 'Shows the wrong number? Look for it again; the paths that still work are kept.', onclick: () => findAgain(e) }, 'Find again') : null,
         e.addr ? el('button', { class: 'link', title: 'Show the values stored next to it', onclick: () => lookAround(e.addr, e.kind, e.name) }, 'Around') : null,
-        el('button', { class: 'link', 'aria-label': `Remove ${e.name}`, onclick: async () => { if (e.addr && e.frozen) await call('live_freeze', { addr: e.addr, kind: e.kind, on: false }).catch(() => {}); live.entries.splice(i, 1); saveEntries(); renderLive(); } }, icon('x'))));
+        el('button', { class: 'link', 'aria-label': `Remove ${e.name}`, onclick: async () => { if (e.addr && e.frozen) await call('live_freeze', { addr: e.addr, kind: e.kind, on: false }).catch(() => {}); if (e.addr && (e.min || e.max)) await setRange(e).catch(() => {}); live.entries.splice(i, 1); saveEntries(); renderLive(); } }, icon('x'))))].filter(Boolean);
   })));
   const meta = [el('span', {}, `Process ${live.pid}${live.bits === 32 ? ' · 32-bit' : ''}`), r ? el('span', {}, `${r.count.toLocaleString()}${r.capped ? '+' : ''} ${r.snapshot ? 'possible places' : r.count === 1 ? 'match' : 'matches'}`) : null,
     el('button', { class: 'link light', onclick: detach }, 'Pick another program')];
