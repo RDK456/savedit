@@ -11,6 +11,8 @@ const platform = (() => {
       async open() { const p = await invoke('open_dialog'); return p ? read(p) : null; },
       read,
       mtime: path => invoke('file_mtime', { path }),
+      versions: path => invoke('file_versions', { path }),
+      write,
       async save(file, bytes) {
         const bak = await write(file.path, bytes);
         return bak ? `Saved. The original is kept as ${base(bak)}.` : 'Saved.';

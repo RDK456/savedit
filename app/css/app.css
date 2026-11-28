@@ -150,7 +150,7 @@ body.no-doc .contents { display: none; }
 
 /* ---- tables: rules and alignment ---- */
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-th.c-name { width: 30%; } th.c-type { width: 150px; } th.c-act { width: 108px; } th.c-pick { width: 40px; }
+th.c-name { width: 30%; } th.c-type { width: 150px; } th.c-act { width: 170px; } th.c-pick { width: 40px; }
 th { text-align: left; padding: 0 12px 8px; font-size: 12px; font-weight: 400; color: var(--muted); position: sticky; top: 0; z-index: 1; background: var(--ground); }
 td { height: var(--row); padding: 6px 12px; border-top: 1px solid var(--rule); vertical-align: middle; }
 td.name { font-weight: 500; overflow-wrap: anywhere; }
@@ -232,7 +232,8 @@ td.path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direct
 .live-sub { font-size: 12px; color: var(--muted); }
 .live-sheet { overflow-x: auto; }
 .live-sheet table { min-width: 700px; }
-.live-sheet td.act { white-space: normal; line-height: 1.9; }
+.live-sheet td.act { white-space: nowrap; }
+.live-sheet td.act .link + .link { margin-left: 12px; }
 .live-note { margin: 6px 0 0; max-width: 32ch; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .live-prog { width: min(100%, 300px); height: 6px; accent-color: var(--accent); }
 .live-h { margin: 32px 0 12px; font-size: 20px; font-weight: 400; color: var(--muted); }
@@ -305,7 +306,7 @@ body.compact .body { grid-template-columns: minmax(0, 1fr); }
   .body { grid-template-columns: 210px minmax(0, 1fr); }
   #saveAs { display: none; }
   .home { grid-template-columns: 1fr; }
-  th.c-name { width: 26%; } th.c-type { width: 104px; } th.c-act { width: 72px; }
+  th.c-name { width: 26%; } th.c-type { width: 104px; } th.c-act { width: 140px; }
   :root { --pad: 20px; }
 }
 @media (max-width: 640px) {

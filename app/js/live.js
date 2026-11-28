@@ -120,11 +120,49 @@ function pasteEntries() {
   q('.live-saved').after(box);
   box.focus();
 }
+// A Cheat Engine table (.CT) lists module+offset addresses and pointer offsets; those become saved values.
+// Its scripts (Auto Assembler, Lua) are skipped and never run; fixed addresses only work for one run, so they are skipped too.
+const CT_KIND = { '4 Bytes': 'i32', '2 Bytes': 'i16', 'Byte': 'u8', '8 Bytes': 'i64', 'Float': 'f32', 'Double': 'f64' };
+function parseCT(text) {
+  const x = new DOMParser().parseFromString(text, 'application/xml');
+  if (x.querySelector('parsererror') || !x.querySelector('CheatTable')) throw Error('this is not a Cheat Engine table');
+  const entries = [], skipped = { script: 0, type: 0, fixed: 0 };
+  const kid = (n, tag) => [...n.children].find(c => c.tagName === tag);
+  const walk = (list, group) => {
+    for (const c of [...list.children].filter(c => c.tagName === 'CheatEntry')) {
+      const name = (kid(c, 'Description')?.textContent || 'Value').replace(/^"|"$/g, '').trim();
+      const type = kid(c, 'VariableType')?.textContent.trim();
+      const addr = kid(c, 'Address')?.textContent.trim().replace(/"/g, '');
+      const sub = kid(c, 'CheatEntries');
+      if (sub) walk(sub, name);
+      if (type === 'Auto Assembler Script' || kid(c, 'AssemblerScript')) { skipped.script++; continue; }
+      if (!addr) continue;
+      const kind = CT_KIND[type];
+      if (!kind) { skipped.type++; continue; }
+      const m = /^([^+]+\.(?:exe|dll))\s*\+\s*(?:0x)?([0-9a-f]+)$/i.exec(addr);
+      if (!m) { skipped.fixed++; continue; }
+      const offs = [...(kid(c, 'Offsets')?.children || [])].map(o => o.textContent.trim().replace(/^0x/i, '')).reverse(); // CE lists the last offset first
+      if (offs.some(o => !/^[0-9a-f]+$/i.test(o))) { skipped.fixed++; continue; }
+      const at = { module: m[1].trim(), offset: m[2].toUpperCase() };
+      entries.push({ name, kind, ...(offs.length ? { paths: [{ ...at, offs: offs.map(o => o.toUpperCase()) }] } : at), ...(group ? { group } : {}) });
+    }
+  };
+  walk(x.querySelector('CheatTable > CheatEntries') || x.documentElement, '');
+  return { entries, skipped };
+}
 async function importEntries() {
   try {
     const f = await platform.open();
     if (!f) return;
-    await importData(JSON.parse(new TextDecoder().decode(f.bytes)));
+    const text = new TextDecoder().decode(f.bytes);
+    if (/\.ct$/i.test(f.name) || text.trimStart().startsWith('<')) {
+      const { entries, skipped } = parseCT(text);
+      await importData({ app: 'savedit', entries });
+      const why = [skipped.script && plural(skipped.script, 'script') + ' (never run)', skipped.type && `${skipped.type} of other types`, skipped.fixed && `${skipped.fixed} at fixed addresses`].filter(Boolean);
+      if (why.length) message(`${$('stMsg').textContent} Skipped ${why.join(', ')}.`);
+      return;
+    }
+    await importData(JSON.parse(text));
   } catch (e) { message(`Could not import: ${e.message || e}`); }
 }
 async function importData(data) {
@@ -144,7 +182,7 @@ const AROUND_KINDS = [['i32', '4-byte'], ['f32', 'Float'], ['i16', '2-byte'], ['
 const SIZE = { i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, f32: 4, i64: 8, u64: 8, f64: 8 };
 function lookAround(addr, kind, name) {
   const k = SIZE[base(kind)] && !scaleOf(kind) ? base(kind) : 'i32';
-  live.around = { addr, kind: k, name, values: {}, locked: {} };
+  live.around = { addr, kind: k, name, values: {}, locked: {}, names: {} };
   renderLive();
   aroundTick().then(() => q('#liveAround')?.scrollIntoView({ block: 'start' }));
 }
@@ -167,11 +205,13 @@ function aroundView() {
   return [el('h2', { class: 'live-h', id: 'liveAround' }, `Around ${a.name}`),
     el('div', { class: 'live-bar' }, el('span', { class: 'more' }, 'Values stored next to it. Change one in the game to see which it is. Read them as'), kind,
       el('button', { class: 'btn dark', onclick: async () => { for (const [ad, on] of Object.entries(a.locked)) if (on) await call('live_freeze', { addr: ad, kind: a.kind, on: false }).catch(() => {}); live.around = null; renderLive(); } }, icon('x'), 'Close')),
-    table(['Offset', 'Value', 'Lock', ''], aroundAddrs().map(r => el('tr', { class: r.off === 0 ? 'here' : null },
+    table(['Offset', 'Value', 'Lock', 'Your name for it', ''], aroundAddrs().map(r => el('tr', { class: r.off === 0 ? 'here' : null },
       el('td', { class: 'name mono' }, r.off === 0 ? `${a.name}` : hex(r.off), el('span', { class: 'loc' }, r.addr)),
       el('td', {}, valueBox(r.addr, a.kind, a.values[r.addr] ?? '', 'data-around')),
       el('td', {}, lockBox(r.addr, a.kind, !!a.locked[r.addr], on => { a.locked[r.addr] = on; })),
-      el('td', { class: 'act' }, r.off === 0 ? null : el('button', { class: 'link', onclick: () => addEntry({ addr: r.addr, kind: a.kind, value: a.values[r.addr], label: `${a.name} ${hex(r.off)}` }) }, 'Save')))))];
+      el('td', {}, r.off === 0 ? null : el('input', { type: 'text', class: 'live-input short', placeholder: 'Name', value: a.names[r.addr] || '', 'aria-label': `Name for ${hex(r.off)}`,
+        oninput: e => { a.names[r.addr] = e.target.value; } })),
+      el('td', { class: 'act' }, r.off === 0 ? null : el('button', { class: 'link', onclick: () => addEntry({ addr: r.addr, kind: a.kind, value: a.values[r.addr], label: a.names[r.addr]?.trim() || `${a.name} ${hex(r.off)}` }) }, 'Save')))))];
 }
 
 // ---- small always-on-top window with the saved values ----
@@ -263,7 +303,18 @@ async function attach(p) {
   live.timer = setInterval(liveTick, 1000);
   if (live.entries.length) resolveEntries();
 }
+const autoSkip = new Set(); // a game you left stays left until it restarts
+const hasSaved = p => { try { return JSON.parse(localStorage.getItem('live-entries:' + (p.exe || p.name).toLowerCase()) || '[]').length > 0; } catch { return false; } };
+setInterval(async () => {
+  if (!platform.desktop || view !== 'live' || live.pid || live.busy || !store.get('auto-attach', false)) return;
+  const procs = await call('live_processes', { all: live.all }).catch(() => null);
+  if (!procs || view !== 'live' || live.pid) return;
+  live.procs = procs;
+  const p = procs.find(p => !autoSkip.has(p.pid) && hasSaved(p));
+  if (p) { autoSkip.add(p.pid); message(`${p.title || p.name} started: picked it, with its saved values.`); attach(p); }
+}, 3000);
 async function detach() {
+  if (live.pid) autoSkip.add(live.pid);
   live.pick.clear(); live.epick.clear(); live.undo = [];
   clearInterval(live.timer);
   if (live.compact) await setCompact(false);
@@ -527,8 +578,9 @@ function pickerView(sheet) {
   const list = (live.procs || []).filter(p => !f || p.name.toLowerCase().includes(f) || p.title.toLowerCase().includes(f) || String(p.pid) === f);
   const find = el('input', { type: 'search', class: 'live-input', placeholder: 'Filter by name or window title', value: live.filter, 'aria-label': 'Filter running programs',
     oninput: () => { live.filter = find.value; renderLive(); const x = q('.live-input'); x.focus(); x.setSelectionRange(x.value.length, x.value.length); } });
+  const auto = el('label', { class: 'live-opt', title: 'Only games you saved values for. Their locks come back on too.' }, el('input', { type: 'checkbox', class: 'check', checked: store.get('auto-attach', false), onchange: e => store.set('auto-attach', e.target.checked) }), 'Pick a game with saved values when it starts');
   const all = el('label', { class: 'live-opt' }, el('input', { type: 'checkbox', class: 'check', checked: live.all, onchange: e => { live.all = e.target.checked; loadProcs(); } }), 'Show background programs too');
-  sheet.append(el('div', { class: 'live-bar' }, find, el('button', { class: 'btn dark', onclick: loadProcs }, icon('refresh'), 'Refresh'), all));
+  sheet.append(el('div', { class: 'live-bar' }, find, el('button', { class: 'btn dark', onclick: loadProcs }, icon('refresh'), 'Refresh'), all, auto));
   if (!live.procs) sheet.append(el('p', { class: 'more' }, 'Looking for running programs…'));
   else if (!list.length) sheet.append(el('div', { class: 'empty' }, el('h2', {}, 'No match'), el('p', {}, live.all ? 'Is the game running? Try part of its name, or Refresh.' : 'Is the game running? Try Show background programs too.')));
   else sheet.append(table(['Program', 'Process', ''], list.slice(0, 400).map(p => el('tr', {},

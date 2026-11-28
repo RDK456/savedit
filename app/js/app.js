@@ -72,6 +72,7 @@ async function openFile(f, err) {
   if (unsaved && !confirm('You have unsaved changes. Open another file and lose them?')) return;
   file = f; $('fmt').value = '';
   remember(f);
+  if (steamCloud(f.path)) setTimeout(() => banner('This save is in Steam Cloud’s folder: Steam may put the old one back. In Steam, open the game’s Properties › General and turn off Steam Cloud before you save.'));
   if (f.path && platform.mtime) platform.mtime(f.path).then(m => { if (file === f) f.mtime = m; });
   await parseFile('');
 }
@@ -155,7 +156,7 @@ function parseValue(cur, t, s) {
     if (!s.trim() || (Number.isNaN(n) && !/^\s*nan\s*$/i.test(s))) throw Error('Use a number, like 2.5');
     return n;
   }
-  if (t === 'hex') return hex(unhex(s));
+  if (t === 'hex') { const u = unhex(s); if (cur.len && u.length !== cur.len) throw Error(`Use exactly ${cur.len} bytes, like 0a ff`); return hex(u); }
   if (cur.max != null && [...s].length > cur.max) throw Error(`At most ${cur.max} character${cur.max === 1 ? '' : 's'}`);
   return s;
 }
@@ -413,12 +414,50 @@ function changesView() {
     el('td', { class: 'name' }, e.label, el('span', { class: 'loc' }, e.where)),
     el('td', { class: 'was' }, display(e.orig)), el('td', {}, el('strong', {}, display(e.get()))),
     el('td', { class: 'act' }, el('button', { class: 'undo', onclick: () => { revert(id); refresh(); } }, icon('undo'), 'Undo'))))));
+  if (edits.size) sheet.append(el('p', {}, el('button', { class: 'link', onclick: copyChanges }, icon('copy'), 'Copy as a table'), el('span', { class: 'more' }, ' to paste in a spreadsheet or a message.')));
+  if (platform.versions && file.path) sheet.append(versionsView());
   sheet.append(el('h2', { class: 'live-h' }, 'Compare'),
     el('p', { class: 'more' }, platform.desktop && file.path ? [el('button', { class: 'link', onclick: compareBak }, 'Compare with the .bak'), ' (the untouched file kept at the first save) or '] : '',
       el('button', { class: 'link', onclick: compareOther }, 'compare with another save'), ', like one from before a level, to see which values it changed.'),
     ...[].concat(compare ? compareTable() : []));
   return [band('Changes', [el('span', {}, plural(edits.size, 'change')), el('span', {}, unsaved ? 'Not saved yet' : 'Saved')]), sheet];
 }
+
+// tab-separated, so it pastes as a table in a spreadsheet, and lines up in a chat
+function copyChanges() {
+  const rows = [['Field', 'Where', 'Was', 'Now'], ...[...edits.values()].map(e => [e.label, e.where, display(e.orig), display(e.get())])];
+  navigator.clipboard.writeText(rows.map(r => r.join('\t')).join('\n')).then(() => message(`Copied ${plural(edits.size, 'change')}.`), e => message(`Could not copy: ${e.message || e}`));
+}
+// each save keeps the version it replaced (the last 20), in Save Editor's own folder
+let versions = null;
+function versionsView() {
+  const box = el('div');
+  if (!versions || versions.path !== file.path) {
+    versions = { path: file.path, list: null };
+    platform.versions(file.path).then(l => { versions.list = l; if (view === 'changes') renderPage(); }, () => { versions.list = []; });
+  }
+  box.append(el('h2', { class: 'live-h' }, 'Earlier versions'));
+  const l = versions.list;
+  if (!l) box.append(el('p', { class: 'more' }, 'Looking…'));
+  else if (!l.length) box.append(el('p', { class: 'more' }, 'Each time you save, the version it replaces is kept here (the last 20).'));
+  else box.append(table(['Saved over', 'Size', ''], l.map(([p, ms, size]) => el('tr', {},
+    el('td', { class: 'name' }, new Date(ms).toLocaleString(), el('span', { class: 'loc' }, ago(ms))), el('td', { class: 'type' }, sizeText(size)),
+    el('td', { class: 'act' }, el('button', { class: 'link', onclick: () => compareWith(() => platform.read(p), `the version from ${ago(ms)}`) }, 'Compare'),
+      el('button', { class: 'link', title: 'Put this version back. The current file is kept as a version too.', onclick: () => restoreVersion(p, ms) }, 'Restore'))))));
+  return box;
+}
+async function restoreVersion(p, ms, sure) {
+  if (unsaved && !sure) return bannerWith('Restoring drops your unsaved changes here.', 'Restore anyway', () => { banner(''); restoreVersion(p, ms, true); });
+  try {
+    const old = await platform.read(p);
+    await platform.write(file.path, old.bytes);
+    versions = null; edits.clear(); unsaved = false; compare = null;
+    await reloadFile();
+    message(`Restored the version from ${ago(ms)}. The file it replaced is in Earlier versions.`);
+  } catch (e) { banner(`Could not restore: ${e.message || e}`); }
+}
+// Steam Cloud keeps its own copy and may put it back over an edited save
+const steamCloud = path => /[\\/]steam[\\/]userdata[\\/]\d+[\\/]\d+[\\/]remote[\\/]/i.test(path || '');
 
 function startView() {
   const rows = [
@@ -533,7 +572,7 @@ function renderPage() {
   if (view !== 'search') $('hits').textContent = '';
   const on = view === 'live' ? 'railLive' : view === 'start' || !doc ? 'railHome' : view === 'changes' ? 'railChanges' : 'railDoc';
   for (const b of document.querySelectorAll('.rail button')) b.setAttribute('aria-current', b.id === on ? 'page' : 'false');
-  document.body.classList.toggle('no-doc', !doc && view !== 'live');
+  document.body.classList.toggle('no-doc', !doc);
   page.replaceChildren(...[].concat(view === 'live' ? liveView() : view === 'start' || !doc ? startView() : view === 'search' ? searchView(q) : view === 'changes' ? changesView() : pageView()).filter(Boolean));
 }
 function renderAll() { renderPage(); renderToc(); renderStatus(); }

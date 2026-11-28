@@ -101,6 +101,22 @@ FORMATS.push({
   },
 });
 
+// the bytes as rows of 16 in blocks of 4 KB; the first 1 MB, so the page stays quick
+// shortcut: files over 1 MB show only their first 1 MB as hex; search still covers all of it
+function hexRows(b) {
+  const out = {}, end = Math.min(b.length, 1 << 20);
+  for (let blk = 0; blk < end; blk += 4096) {
+    const rows = {};
+    for (let o = blk; o < Math.min(end, blk + 4096); o += 16) {
+      const n = Math.min(16, b.length - o);
+      rows[`0x${o.toString(16).padStart(6, '0')}`] = Object.defineProperty({ [LEAF]: true, t: 'hex', len: n }, 'v', { enumerable: true,
+        get: () => hex(b.subarray(o, o + n)), set: x => b.set(unhex(x).subarray(0, n), o) });
+    }
+    out[`bytes ${blk.toString(16).padStart(6, '0')}`] = rows;
+  }
+  return out;
+}
+
 // ---- Raw binary: find a number, edit it in place
 FORMATS.push({
   id: 'raw', label: 'Binary value search (Wolf RPG, any game)', exts: [],
@@ -108,7 +124,7 @@ FORMATS.push({
   open(src, name) {
     const b = src.slice(), dv = new DataView(b.buffer);
     return {
-      root: { file: ro(name), size: ro(`${b.length} bytes`), 'how to': ro('Type a number you see in the game (e.g. your gold) in the search box.') },
+      root: { file: ro(name), size: ro(`${b.length} bytes`), 'how to': ro('Type a number you see in the game (e.g. your gold) in the search box, or edit the bytes below.'), ...hexRows(b) },
       note: 'Unknown layout: search a value, change it, try it in game. Encrypted saves (newer Wolf RPG) cannot be read.',
       search(q) {
         const x = Number(q.trim().split(/\s+/).find(t => !isNaN(Number(t))));
