@@ -1,0 +1,21 @@
+{
+    "version": "0.0.5",
+    "description": "Edit game saves and change values in running single-player games.",
+    "homepage": "https://rdk456.github.io/savedit-updates/",
+    "license": "Freeware",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/RDK456/savedit-updates/releases/download/v0.0.5/Save.Editor_0.0.5_x64-setup.exe#/dl.7z",
+            "hash": "e8edd5df0036277499bd70afa9fb8611ff6dce7439ae24dac79d2f774f75d447"
+        }
+    },
+    "pre_install": "Remove-Item \"$dir/$PLUGINSDIR\", \"$dir/uninstall.exe\" -Recurse -Force -ErrorAction SilentlyContinue",
+    "bin": "savedit.exe",
+    "shortcuts": [["savedit.exe", "Save Editor"]],
+    "checkver": { "github": "https://github.com/RDK456/savedit-updates" },
+    "autoupdate": {
+        "architecture": {
+            "64bit": { "url": "https://github.com/RDK456/savedit-updates/releases/download/v$version/Save.Editor_$version_x64-setup.exe#/dl.7z" }
+        }
+    }
+}

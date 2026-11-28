@@ -12,6 +12,15 @@
           "app/**"
         ],
         "createdAt": "2026-11-09T02:48:54.664Z"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "release/index.html"
+        ],
+        "createdAt": "2026-11-28T12:57:45.038Z",
+        "reason": "Claude: computed WCAG ratios for every text element in the rendered page, none under 4.5:1; dark tokens checked by hand"
       }
     ]
   }

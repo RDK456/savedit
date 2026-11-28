@@ -15,6 +15,12 @@ fn read_file(path: String) -> Result<Response, String> {
     std::fs::read(&path).map(Response::new).map_err(|e| format!("Could not read {path}: {e}"))
 }
 
+/// Last change time in ms, to notice when the game rewrites an open save.
+#[tauri::command]
+fn file_mtime(path: String) -> Option<u64> {
+    std::fs::metadata(path).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+}
+
 /// Saves atomically. The first save keeps the untouched original next to it as `<name>.bak`.
 #[tauri::command]
 fn write_file(request: Request<'_>) -> Result<Option<String>, String> {
@@ -81,7 +87,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            read_file, write_file, open_dialog, save_dialog, startup_file, saves::find_saves, hotkeys::live_hotkeys, hotkeys::live_compact,
+            read_file, file_mtime, write_file, open_dialog, save_dialog, startup_file, saves::find_saves, hotkeys::live_hotkeys, hotkeys::live_compact,
             content::update_check, content::update_apply, content::shell_update,
             live::live_processes, live::live_attach, live::live_detach, live::live_scan, live::live_read, live::live_write, live::live_freeze, live::live_range, live::live_keep, live::live_pid, live::live_progress, live::live_cancel, live::live_elevate, live::live_values, live::live_by_name, live::live_locate, live::live_signature, live::live_resolve, live::live_paths, live::live_paths_still
         ])

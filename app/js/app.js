@@ -73,6 +73,7 @@ async function openFile(f, err) {
   if (unsaved && !confirm('You have unsaved changes. Open another file and lose them?')) return;
   file = f; $('fmt').value = '';
   remember(f);
+  if (f.path && platform.mtime) platform.mtime(f.path).then(m => { if (file === f) f.mtime = m; });
   await parseFile('');
 }
 
@@ -104,10 +105,34 @@ async function save(asCopy) {
       message(r.message);
     } else message(await platform.save(file, out));
     file.bytes = out instanceof Uint8Array ? out : new Uint8Array(out);
+    if (file.path && platform.mtime) file.mtime = await platform.mtime(file.path); // our own write is not the game's
     unsaved = false; banner('');
     renderStatus();
   } catch (e) { banner(`Save failed: ${e.message || e}. The original file was not changed.`); }
 }
+
+// ---- the game rewrote the open save: reload it, or ask first when there are changes here ----
+function bannerWith(msg, label, fn) { banner(msg); $('bannerText').append(' ', el('button', { class: 'link', onclick: fn }, label)); }
+async function watchTick() {
+  if (!file?.path || !platform.mtime || file.mtime == null) return;
+  const m = await platform.mtime(file.path).catch(() => null);
+  if (m == null || m === file.mtime) return;
+  file.mtime = m;
+  if (edits.size || unsaved) return bannerWith('The game changed this save on disk; your changes here are on the old version.', 'Reload it and drop my changes', reloadFile);
+  reloadFile();
+}
+async function reloadFile() {
+  const labels = chain.map(c => c.label), was = view;
+  try { file.bytes = (await platform.read(file.path)).bytes; } catch (e) { return banner(`Could not reload: ${e.message || e}`); }
+  await parseFile($('fmt').value);
+  let node = doc?.root; const c = []; // back to the same group, if it is still there
+  for (const l of labels) { const k = node && kidsOf(node).find(([x]) => x === l); if (!k) break; node = k[1][k[2]]; c.push({ label: l, node }); }
+  chain = c;
+  if (doc && was === 'changes') view = 'changes';
+  renderAll();
+  message('The game saved this file again, so it was reloaded.');
+}
+setInterval(watchTick, 2000);
 
 // ---- edits ----
 const keys = new WeakMap();
@@ -136,6 +161,29 @@ function parseValue(cur, t, s) {
   return s;
 }
 
+// your own names for cryptic fields (p_g -> Gold), per save file name
+const namesKey = () => 'names:' + (file?.name || '').toLowerCase();
+const names = () => store.get(namesKey(), {});
+function nameCell(label, where, loc) {
+  const alias = names()[where];
+  const cell = el('td', { class: 'name' });
+  const show = () => cell.replaceChildren(el('button', { class: 'name-btn', title: 'Rename this field (only here, the save keeps its name)', onclick: edit }, alias || label),
+    alias ? el('span', { class: 'loc' }, label) : '', loc ? el('span', { class: 'loc' }, loc) : '');
+  const edit = () => {
+    const input = el('input', { type: 'text', value: alias || '', placeholder: label, 'aria-label': `Your name for ${label}`, spellcheck: 'false' });
+    const done = keep => {
+      if (keep) { const n = names(); const v = input.value.trim(); if (v && v !== label) n[where] = v; else delete n[where]; store.set(namesKey(), n); refresh(); }
+      else show();
+    };
+    input.onkeydown = e => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
+    input.onblur = () => done(true);
+    cell.replaceChildren(el('div', { class: 'val' }, input));
+    input.focus();
+  };
+  show();
+  return cell;
+}
+
 // one field row: name | value editor | type | revert
 function fieldRow(label, holder, key, where, loc) {
   const v = holder[key], box = isBox(v) ? v : null;
@@ -157,7 +205,8 @@ function fieldRow(label, holder, key, where, loc) {
   const commit = nv => {
     const e = edits.get(id), orig = e ? e.orig : get();
     set(nv);
-    if (nv === orig) edits.delete(id); else edits.set(id, { where, orig, get, set, t, label });
+    edits.delete(id); // re-adding moves it last, so Ctrl+Z undoes the newest change
+    if (nv !== orig) edits.set(id, { where, orig, get, set, t, label });
     unsaved = true;
     sync(); renderStatus();
   };
@@ -191,7 +240,7 @@ function fieldRow(label, holder, key, where, loc) {
   const pick = t === 'ro' ? null : el('input', { type: 'checkbox', class: 'check', checked: picked.has(id), 'aria-label': `Select ${label}`,
     onchange: () => { if (pick.checked) picked.set(id, api); else picked.delete(id); tr.classList.toggle('picked', pick.checked); editSync(); } });
   tr.classList.toggle('picked', picked.has(id));
-  tr.append(el('td', { class: 'pick' }, pick), el('td', { class: 'name' }, label, loc ? el('span', { class: 'loc' }, loc) : null), cell,
+  tr.append(el('td', { class: 'pick' }, pick), nameCell(label, where, loc), cell,
     el('td', { class: 'type' }, TYPE[t] || t), act);
   sync();
   return tr;
@@ -338,24 +387,29 @@ function leaves(root, max = 50000) {
   return out;
 }
 let compare = null; // {rows, error} against the .bak backup
-async function compareBak() {
-  compare = { busy: true }; renderPage();
+const compareBak = () => compareWith(() => platform.read(file.path + '.bak'), 'the original');
+async function compareOther() {
+  const f = await platform.open().catch(e => { compare = { error: `Could not open it: ${e.message || e}` }; renderPage(); });
+  if (f) compareWith(async () => f, f.name);
+}
+async function compareWith(load, name) {
+  compare = { busy: true, name }; renderPage();
   try {
-    const bak = await platform.read(file.path + '.bak');
+    const bak = await load();
     const old = await fmt.open(bak.bytes, file.name, ctx);
     const a = leaves(old.root), b = leaves(doc.root), rows = [];
     for (const [p, v] of b) if (a.get(p) !== v) rows.push([p, a.has(p) ? a.get(p) : '(not there)', v]);
     for (const [p, v] of a) if (!b.has(p)) rows.push([p, v, '(gone)']);
-    compare = { rows };
-  } catch (e) { compare = { error: /os error 2|not find|No such/i.test(String(e)) ? 'There is no .bak yet: it is made the first time you save this file.' : `Could not read the .bak: ${e.message || e}` }; }
+    compare = { rows, name };
+  } catch (e) { compare = { name, error: name === 'the original' && /os error 2|not find|No such/i.test(String(e)) ? 'There is no .bak yet: it is made the first time you save this file.' : `Could not read ${name}: ${e.message || e}` }; }
   renderPage();
 }
 function compareTable() {
   if (compare.busy) return el('p', { class: 'more' }, 'Comparing…');
   if (compare.error) return el('p', { class: 'more' }, compare.error);
-  if (!compare.rows.length) return el('p', { class: 'more' }, 'Nothing differs from the original.');
-  return [el('p', { class: 'more' }, `${plural(compare.rows.length, 'value')} ${compare.rows.length === 1 ? 'differs' : 'differ'} from the original.${compare.rows.length > 500 ? ' Showing the first 500.' : ''}`),
-    table(['Field', 'Original', 'Now'], compare.rows.slice(0, 500).map(([p, a, b]) => el('tr', { class: 'changed' },
+  if (!compare.rows.length) return el('p', { class: 'more' }, `Nothing differs from ${compare.name}.`);
+  return [el('p', { class: 'more' }, `${plural(compare.rows.length, 'value')} ${compare.rows.length === 1 ? 'differs' : 'differ'} from ${compare.name}.${compare.rows.length > 500 ? ' Showing the first 500.' : ''}`),
+    table(['Field', compare.name === 'the original' ? 'Original' : 'Other file', 'Now'], compare.rows.slice(0, 500).map(([p, a, b]) => el('tr', { class: 'changed' },
       el('td', { class: 'name' }, p.split(' › ').pop(), el('span', { class: 'loc' }, p)), el('td', { class: 'was' }, a), el('td', {}, el('strong', {}, b)))))];
 }
 
@@ -367,9 +421,10 @@ function changesView() {
     el('td', { class: 'name' }, e.label, el('span', { class: 'loc' }, e.where)),
     el('td', { class: 'was' }, display(e.orig)), el('td', {}, el('strong', {}, display(e.get()))),
     el('td', { class: 'act' }, el('button', { class: 'undo', onclick: () => { revert(id); refresh(); } }, icon('undo'), 'Undo'))))));
-  if (platform.desktop && file.path) sheet.append(el('h2', { class: 'live-h' }, 'Compared with the original'),
-    ...[].concat(compare ? compareTable() : el('p', { class: 'more' }, 'The first save keeps the untouched file as a .bak. ',
-      el('button', { class: 'link', onclick: compareBak }, 'Compare with the .bak'))));
+  sheet.append(el('h2', { class: 'live-h' }, 'Compare'),
+    el('p', { class: 'more' }, platform.desktop && file.path ? [el('button', { class: 'link', onclick: compareBak }, 'Compare with the .bak'), ' (the untouched file kept at the first save) or '] : '',
+      el('button', { class: 'link', onclick: compareOther }, 'compare with another save'), ', like one from before a level, to see which values it changed.'),
+    ...[].concat(compare ? compareTable() : []));
   return [band('Changes', [el('span', {}, plural(edits.size, 'change')), el('span', {}, unsaved ? 'Not saved yet' : 'Saved')], 'var(--red)'), sheet];
 }
 
@@ -521,7 +576,64 @@ addEventListener('keydown', e => {
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); $('open').click(); }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); if (doc) save(e.shiftKey); }
   else if (mod && e.key.toLowerCase() === 'f' && doc) { e.preventDefault(); $('search').focus(); $('search').select(); }
+  else if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); }
+  else if (mod && e.key.toLowerCase() === 'z' && doc && view !== 'live' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) {
+    const id = [...edits.keys()].pop();
+    if (id) { e.preventDefault(); const x = edits.get(id); revert(id); refresh(); message(`Undid ${x.label}: back to ${display(x.orig)}.`); }
+  }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !mod && !e.altKey && e.target.matches?.('td input:not(textarea)') && !e.target.closest('.palette')) {
+    // spreadsheet-like: up and down move to the same box in the next row
+    const td = e.target.closest('td'), col = [...td.parentNode.children].indexOf(td);
+    let tr = td.parentNode;
+    while ((tr = e.key === 'ArrowDown' ? tr.nextElementSibling : tr.previousElementSibling)) {
+      const next = tr.children[col]?.querySelector('input');
+      if (next) { e.preventDefault(); next.focus(); next.select?.(); break; }
+    }
+  }
 });
+
+// ---- Ctrl+K: jump to anything ----
+function palette() {
+  if (document.querySelector('.palette')) return;
+  const acts = [
+    ['Open a save…', 'Ctrl+O', () => $('open').click()],
+    platform.desktop ? ['Live game: change values in a running game', '', () => typeof openLive === 'function' && openLive()] : null,
+    doc ? ['Changes and compare', '', () => { view = 'changes'; renderAll(); }] : null,
+    doc ? ['Save', 'Ctrl+S', () => save(false)] : null,
+    ['Switch theme', '', () => $('stTheme').click()],
+    ...store.get('recent', []).map(r => [`Open ${r.name}`, dirOf(r.path), () => openPath(r.path)]),
+    ...(found || []).slice(0, 40).map(f => [`Open ${f.game}: ${f.path.split(/[\\/]/).pop()}`, ago(f.modified * 1000), () => openPath(f.path)]),
+  ].filter(Boolean);
+  let sel = 0, list = acts;
+  const input = el('input', { type: 'text', 'aria-label': 'Type to find an action or a file', placeholder: 'Type to find an action or a file…', spellcheck: 'false' });
+  const ul = el('ul', { role: 'listbox', 'aria-label': 'Actions' });
+  const close = () => { box.remove(); };
+  const run = a => { close(); a[2](); };
+  const draw = () => ul.replaceChildren(...list.slice(0, 50).map((a, i) => el('li', { role: 'option', 'aria-selected': String(i === sel), class: i === sel ? 'on' : null, onclick: () => run(a) }, el('span', {}, a[0]), a[1] ? el('span', { class: 'live-sub' }, a[1]) : null)));
+  input.oninput = () => {
+    const t = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    list = acts.filter(a => t.every(w => `${a[0]} ${a[1]}`.toLowerCase().includes(w)));
+    if (doc && input.value.trim()) list.push([`Search the save for “${input.value.trim()}”`, '', () => { $('search').value = input.value.trim(); renderAll(); }]);
+    sel = 0; draw();
+  };
+  input.onkeydown = e => {
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(list.length - 1, sel + 1); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
+    else if (e.key === 'Enter' && list[sel]) { e.preventDefault(); run(list[sel]); }
+  };
+  const box = el('div', { class: 'palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Jump to', onclick: e => { if (e.target === box) close(); } }, el('div', { class: 'palette-box' }, input, ul));
+  document.body.append(box);
+  draw(); input.focus();
+}
+
+// ---- errors: show the details with a Copy button; nothing is sent anywhere ----
+function crashed(err) {
+  const text = `Save Editor ${typeof NOTES === 'object' ? NOTES.version : ''}\n${navigator.userAgent}\n${err?.stack || err?.message || err}`;
+  bannerWith(`Something went wrong: ${err?.message || err}`, 'Copy report', () => navigator.clipboard.writeText(text).then(() => message('Report copied. Paste it in a GitHub issue or a message; check it first, it may name a file.')));
+}
+addEventListener('error', e => crashed(e.error || e.message));
+addEventListener('unhandledrejection', e => crashed(e.reason));
 addEventListener('beforeunload', e => { if (unsaved) e.preventDefault(); });
 platform.onDrop(openFile, on => { $('drop').hidden = !on; });
 

@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: RDK456.SaveEditor
+PackageVersion: 0.0.5
+InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/RDK456/savedit-updates/releases/download/v0.0.5/Save.Editor_0.0.5_x64-setup.exe
+    InstallerSha256: E8EDD5DF0036277499BD70AFA9FB8611FF6DCE7439AE24DAC79D2F774F75D447
+ManifestType: installer
+ManifestVersion: 1.6.0

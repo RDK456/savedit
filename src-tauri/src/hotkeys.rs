@@ -6,21 +6,23 @@ use tauri::{AppHandle, Emitter, LogicalSize, WebviewWindow};
 /// Thread that owns the hotkeys (Windows ties them to the thread that registered them).
 static THREAD: Mutex<u32> = Mutex::new(0);
 
-/// Registers Ctrl+Alt+1..`count` (at most 9); each press emits "hotkey" with its number.
+/// Registers Ctrl+Alt+1..`count` (at most 9) and the same with Shift; each press emits "hotkey" with its id (Shift: 10 + number).
 /// Returns the numbers that were free; another program may own some.
 #[tauri::command]
 pub fn live_hotkeys(app: AppHandle, count: u32) -> Result<Vec<u32>, String> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, PostThreadMessageW, MSG, WM_HOTKEY, WM_QUIT};
         let mut t = THREAD.lock().map_err(|e| e.to_string())?;
         if *t != 0 { unsafe { PostThreadMessageW(*t, WM_QUIT, 0, 0) }; *t = 0; }
         if count == 0 { return Ok(vec![]); }
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || unsafe {
-            let ok: Vec<u32> = (1..=count.min(9)).filter(|&i| RegisterHotKey(std::ptr::null_mut(), i as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x30 + i) != 0).collect();
+            // id i: Ctrl+Alt+i locks; id 10+i: Ctrl+Alt+Shift+i sets the value's hotkey value
+            let reg = |id: u32, m, i: u32| RegisterHotKey(std::ptr::null_mut(), id as i32, m | MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x30 + i) != 0;
+            let ok: Vec<u32> = (1..=count.min(9)).flat_map(|i| [(i, 0), (10 + i, MOD_SHIFT)]).filter(|&(id, m)| reg(id, m, id % 10)).map(|(id, _)| id).collect();
             let _ = tx.send((GetCurrentThreadId(), ok.clone()));
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {

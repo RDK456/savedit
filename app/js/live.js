@@ -1,7 +1,7 @@
 // Live game: pick a running program, find a value in its memory, change or lock it while it runs.
 const live = { procs: null, all: false, filter: '', pid: null, name: '', exe: '', bits: 64, kind: 'i32', mode: 'exact', value: '', value2: '', be: false, ci: true, mapped: false,
   res: null, busy: false, busyText: '', prog: 0, err: '', timer: 0, verdict: {}, tags: null, near: null, entries: [], guide: false,
-  around: null, keys: [], keyCount: 0, compact: false, pick: new Set(), epick: new Set(), undo: [] };
+  around: null, keys: [], keyCount: 0, compact: false, presets: [], pick: new Set(), epick: new Set(), undo: [] };
 const LIVE_KINDS = [['i32', 'Whole number, 4 bytes (most games)'], ['any', 'Any number type'], ['f32', 'Decimal (float)'], ['f64', 'Decimal (double)'],
   ['i16', 'Whole number, 2 bytes'], ['u8', 'Whole number, 1 byte'], ['i64', 'Whole number, 8 bytes'], ['u32', 'Positive whole number, 4 bytes'],
   ['u16', 'Positive whole number, 2 bytes'], ['u64', 'Positive whole number, 8 bytes'], ['i8', 'Signed number, 1 byte'],
@@ -35,7 +35,7 @@ const renderLive = () => { if (view === 'live') { const t = $('page').scrollTop;
 // ---- saved entries, kept per game exe ----
 const entryKey = () => 'live-entries:' + (live.exe || live.name).toLowerCase();
 function loadEntries() { try { return JSON.parse(localStorage.getItem(entryKey()) || '[]'); } catch { return []; } }
-function saveEntries() { try { localStorage.setItem(entryKey(), JSON.stringify(live.entries.map(({ addr, value, note, unsure, ...e }) => e))); } catch { /* private mode: entries last this session */ } setKeys(); }
+function saveEntries() { try { localStorage.setItem(entryKey(), JSON.stringify(live.entries.map(({ addr, value, note, unsure, hist, ...e }) => e))); } catch { /* private mode: entries last this session */ } setKeys(); }
 // Ctrl+Alt+1..9 lock / unlock saved values 1..9, even while the game has focus
 async function setKeys() {
   const n = live.pid ? Math.min(live.entries.length, 9) : 0;
@@ -44,6 +44,7 @@ async function setKeys() {
   live.keys = await call('live_hotkeys', { count: n }).catch(() => []);
 }
 async function hotkey(n) {
+  if (n > 10) return quickSet(n - 10);
   const e = live.entries[n - 1];
   if (!e?.addr || e.unsure) return message(e ? `${e.name} is not found yet, so Ctrl+Alt+${n} does nothing.` : '');
   const on = !e.frozen;
@@ -53,13 +54,45 @@ async function hotkey(n) {
   message(`${e.name} ${on ? `locked at ${e.value}` : 'unlocked'}.`);
   renderLive();
 }
+async function quickSet(n) {
+  const e = live.entries[n - 1];
+  if (!e?.addr || e.unsure) return message(e ? `${e.name} is not found yet.` : '');
+  if (e.quick == null) return message(`${e.name} has no hotkey value. Tick it, type a value in the bar and press Hotkey value.`);
+  await keepOld([e]);
+  try { await call('live_write', { addr: e.addr, kind: e.kind, value: e.quick }); } catch (x) { return message(String(x)); }
+  if (e.frozen) e.lockValue = e.quick;
+  saveEntries();
+  message(`${e.name} set to ${e.quick}.`);
+}
 window.__TAURI__?.event.listen('hotkey', ev => hotkey(ev.payload));
 const keyName = i => live.keys.includes(i + 1) ? `Ctrl+Alt+${i + 1}` : '';
+
+// ---- presets: saved states of several values, applied in one click ----
+const presetKey = () => 'live-presets:' + (live.exe || live.name).toLowerCase();
+function loadPresets() { try { return JSON.parse(localStorage.getItem(presetKey()) || '[]'); } catch { return []; } }
+function savePresets() { try { localStorage.setItem(presetKey(), JSON.stringify(live.presets)); } catch { /* lasts this session */ } }
+async function applyPreset(p) {
+  const items = p.items.map(x => [x, live.entries.find(e => e.name === x.name && e.addr && !e.unsure)]).filter(([, e]) => e);
+  await keepOld(items.map(([, e]) => e));
+  let bad = 0;
+  for (const [x, e] of items) {
+    try {
+      if (x.value != null && x.value !== '?') await call('live_write', { addr: e.addr, kind: e.kind, value: x.value });
+      await call('live_freeze', { addr: e.addr, kind: e.kind, on: !!x.frozen });
+      await setRange(e, x.min, x.max);
+      Object.assign(e, { frozen: !!x.frozen, lockValue: x.frozen ? x.value : null, min: x.min || null, max: x.max || null });
+    } catch { bad++; }
+  }
+  saveEntries();
+  const missing = p.items.length - items.length;
+  message(`${p.name}: applied to ${plural(items.length - bad, 'value')}${missing ? `; ${missing} not found yet` : ''}${bad ? `; ${bad} failed` : ''}.`);
+  renderLive();
+}
 
 // ---- sharing saved values: a file per game, without addresses (they change every run) ----
 const exeName = () => (live.exe || live.name || 'game').split(/[\\/]/).pop();
 async function exportEntries() {
-  const text = JSON.stringify({ app: 'savedit', game: exeName(), entries: live.entries.map(({ addr, value, note, unsure, frozen, lockValue, min, max, ...e }) => e) }, null, 1);
+  const text = JSON.stringify(JSON.parse(shareText()), null, 1);
   try {
     const name = `${exeName().replace(/\.exe$/i, '')} values.json`;
     const path = await call('save_dialog', { current: name });
@@ -68,11 +101,34 @@ async function exportEntries() {
     message(`Saved ${plural(live.entries.length, 'value')} to ${path.split(/[\\/]/).pop()}. Share it with anyone playing the same version.`);
   } catch (e) { message(`Could not export: ${e}`); }
 }
+const shareText = () => JSON.stringify({ app: 'savedit', game: exeName(), entries: live.entries.map(({ addr, value, note, unsure, hist, frozen, lockValue, min, max, quick, ...e }) => e) });
+async function copyEntries() {
+  try { await navigator.clipboard.writeText(shareText()); message(`Copied ${plural(live.entries.length, 'value')}. Paste them in a chat; others press Paste.`); }
+  catch (e) { message(`Could not copy: ${e.message || e}`); }
+}
+// reading the clipboard needs a permission prompt; a paste into a box does not
+function pasteEntries() {
+  const box = el('textarea', { class: 'paste-box', rows: 2, 'aria-label': 'Paste copied values here', placeholder: 'Press Ctrl+V here to add values someone copied. Esc to cancel.' });
+  box.onpaste = async e => {
+    e.preventDefault();
+    try { await importData(JSON.parse(e.clipboardData.getData('text'))); }
+    catch (x) { message(`Could not paste: ${x instanceof SyntaxError ? 'that is not copied values' : x.message || x}`); }
+    box.remove();
+  };
+  box.onkeydown = e => { if (e.key === 'Escape') box.remove(); };
+  box.onblur = () => box.remove();
+  q('.live-saved').after(box);
+  box.focus();
+}
 async function importEntries() {
   try {
     const f = await platform.open();
     if (!f) return;
-    const data = JSON.parse(new TextDecoder().decode(f.bytes));
+    await importData(JSON.parse(new TextDecoder().decode(f.bytes)));
+  } catch (e) { message(`Could not import: ${e.message || e}`); }
+}
+async function importData(data) {
+  {
     if (data?.app !== 'savedit' || !Array.isArray(data.entries)) throw Error('this is not a Save Editor values file');
     const same = (a, b) => a.name === b.name && a.kind === b.kind;
     const add = data.entries.filter(x => typeof x?.kind === 'string' && typeof x?.name === 'string' && !live.entries.some(e => same(e, x))).map(({ min, max, ...x }) => ({ ...x, frozen: false }));
@@ -80,7 +136,7 @@ async function importEntries() {
     saveEntries();
     message(`Imported ${plural(add.length, 'value')}${data.game && data.game.toLowerCase() !== exeName().toLowerCase() ? ` made for ${data.game}` : ''}.`);
     await resolveEntries();
-  } catch (e) { message(`Could not import: ${e.message || e}`); }
+  }
 }
 
 // ---- memory around a value: neighbours are often related (lives next to health, ammo next to clips) ----
@@ -199,6 +255,7 @@ async function attach(p) {
   try { info = await call('live_attach', { pid: p.pid }); } catch (e) { live.err = String(e); return renderLive(); }
   Object.assign(live, { pid: p.pid, name: p.title || p.name, exe: info.exe || p.name, bits: info.bits, res: null, err: '', near: null, tags: null, verdict: {} });
   live.entries = loadEntries();
+  live.presets = loadPresets();
   live.keyCount = -1; setKeys();
   renderLive();
   q('#liveValue')?.focus();
@@ -336,11 +393,25 @@ async function liveTick() {
   }
   const ok = live.entries.filter(e => e.addr);
   let changed = false;
-  if (ok.length) (await call('live_values', { items: ok.map(e => [e.addr, e.kind]) })).forEach((v, i) => { ok[i].value = v; if (v !== '?' && !ok[i].unsure && ok[i].last !== v) { ok[i].last = v; changed = true; } fill(`input[data-entry="${ok[i].addr}"]`, v); });
+  if (ok.length) (await call('live_values', { items: ok.map(e => [e.addr, e.kind]) })).forEach((v, i) => { ok[i].value = v; spark(ok[i], v); if (v !== '?' && !ok[i].unsure && ok[i].last !== v) { ok[i].last = v; changed = true; } fill(`input[data-entry="${ok[i].addr}"]`, v); });
   if (changed) saveEntries(); // remembered for Find again
   if (live.around) await aroundTick();
 }
 
+function spark(e, v) {
+  const n = Number(v);
+  if (v === '?' || Number.isNaN(n) || textKind(e.kind)) return;
+  (e.hist ||= []).push(n);
+  if (e.hist.length > 120) e.hist.shift();
+  const box = q(`[data-spark="${e.addr}"]`);
+  if (box) box.replaceWith(sparkView(e));
+}
+function sparkView(e) {
+  const h = e.hist || [], lo = Math.min(...h), hi = Math.max(...h), w = 90, ht = 22;
+  const box = el('span', { class: 'spark', 'data-spark': e.addr, title: h.length > 1 ? `Last ${h.length} s: ${lo} to ${hi}` : 'History starts now' });
+  if (h.length > 1) box.innerHTML = `<svg viewBox="0 0 ${w} ${ht}" width="${w}" height="${ht}" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${h.map((y, i) => `${(i / 119 * w).toFixed(1)},${(hi === lo ? ht / 2 : ht - 2 - (y - lo) / (hi - lo) * (ht - 4)).toFixed(1)}`).join(' ')}"/></svg>`;
+  return box;
+}
 function valueBox(addr, kind, value, attr, after) {
   const err = el('div', { class: 'err', hidden: true });
   const input = el('input', { type: 'text', value, [attr]: addr, 'aria-label': `Value at ${addr}`, spellcheck: 'false', inputmode: textKind(kind) ? 'text' : 'decimal' });
@@ -441,10 +512,15 @@ document.addEventListener('keydown', e => {
 });
 // "keep at least / at most": the app pulls the value back whenever the game moves it outside
 const setRange = (e, min, max) => call('live_range', { addr: e.addr, kind: e.kind, min: min || null, max: max || null });
+const pathText = p => `${p.module}${p.module.startsWith('THREADSTACK') ? '-' : '+'}${p.offset} → ${p.offs.length} ${p.offs.length === 1 ? 'jump' : 'jumps'}`;
 const opt = (list, cur) => list.map(([k, l]) => el('option', { value: k, selected: k === cur }, l));
 const toggle = (id, label, on, title) => el('label', { class: 'live-opt', title }, el('input', { type: 'checkbox', class: 'check', id, checked: on }), label);
 
 function pickerView(sheet) {
+  if (!store.get('tour-live', false)) sheet.prepend(el('aside', { class: 'tip tour', 'aria-label': 'How it works' }, el('b', {}, 'How it works'),
+    el('ol', {}, el('li', {}, 'Start the game, then pick it below.'), el('li', {}, 'Type a number you see in the game and press First scan. Change it in the game, scan again until a few are left.'),
+      el('li', {}, 'Change it, lock it, or Save it. Saved values lock with Ctrl+Alt+1 to 9 while you play.')),
+    el('button', { class: 'btn dark', onclick: () => { store.set('tour-live', true); renderLive(); } }, 'Got it')));
   sheet.prepend(tip('Start the game first, then pick it here. Use this only on single-player games: online games and anti-cheat can ban accounts for it.'));
   const f = live.filter.toLowerCase();
   const list = (live.procs || []).filter(p => !f || p.name.toLowerCase().includes(f) || p.title.toLowerCase().includes(f) || String(p.pid) === f);
@@ -558,7 +634,12 @@ function liveView() {
   sheet.append(el('div', { class: 'live-bar live-saved' }, el('h2', { class: 'live-h' }, 'Saved values'),
     live.entries.length ? el('button', { class: 'btn dark', title: 'A small window that stays over the game', onclick: () => setCompact(true) }, icon('copy'), 'Small window') : null,
     live.entries.length ? el('button', { class: 'btn dark', onclick: exportEntries }, icon('download'), 'Export') : null,
-    el('button', { class: 'btn dark', onclick: importEntries }, icon('open'), 'Import')));
+    el('button', { class: 'btn dark', onclick: importEntries }, icon('open'), 'Import'),
+    live.entries.length ? el('button', { class: 'btn dark', title: 'Copy them as text to paste in a chat', onclick: copyEntries }, icon('copy'), 'Copy') : null,
+    el('button', { class: 'btn dark', title: 'Add values someone copied', onclick: pasteEntries }, 'Paste')));
+  if (live.presets.length) sheet.append(el('div', { class: 'live-bar presets', role: 'group', 'aria-label': 'Presets' }, el('span', { class: 'more' }, 'Presets'),
+    live.presets.map(p => el('span', { class: 'preset' }, el('button', { class: 'btn dark', title: p.items.map(x => `${x.name} ${x.value}${x.frozen ? ' locked' : ''}`).join(', '), onclick: () => applyPreset(p) }, icon('zap'), p.name),
+      el('button', { class: 'link', 'aria-label': `Delete preset ${p.name}`, onclick: () => { live.presets = live.presets.filter(x => x !== p); savePresets(); renderLive(); } }, icon('x'))))));
   if (!live.entries.length) sheet.append(el('p', { class: 'more' }, 'Save a value to find it again next time, lock it with Ctrl+Alt+1 to 9 while you play, or import a values file someone shared.'));
   const found = live.entries.filter(e => e.addr), epicked = found.filter(e => live.epick.has(e.addr));
   if (epicked.length) sheet.append(bulkBar(live.epick, epicked.map(e => ({ addr: e.addr, kind: e.kind, e })), (v, run) => {
@@ -574,6 +655,17 @@ function liveView() {
       el('button', { class: 'btn dark', title: 'The game can raise it, but it never drops below the amount', onclick: () => range('min') }, 'Keep at least'),
       el('button', { class: 'btn dark', title: 'The game can lower it, but it never goes above the amount', onclick: () => range('max') }, 'Keep at most'),
       epicked.some(e => e.min || e.max) ? el('button', { class: 'btn dark', onclick: () => range(null) }, 'No limits') : null,
+      el('button', { class: 'btn dark', title: 'Ctrl+Alt+Shift+its number sets it to the amount while you play; an empty box removes it', onclick: () => {
+        const q2 = v.value.trim();
+        for (const e of epicked) e.quick = q2 || undefined;
+        live.epick.clear(); saveEntries(); message(q2 ? `Ctrl+Alt+Shift+number now sets ${plural(epicked.length, 'value')} to ${q2}.` : 'Hotkey values removed.'); renderLive();
+      } }, 'Hotkey value'),
+      el('button', { class: 'btn dark', title: 'Remember their values, locks and limits under the name in the box', onclick: () => {
+        const name = v.value.trim();
+        if (!name) return v.focus();
+        live.presets = live.presets.filter(p => p.name !== name).concat({ name, items: epicked.map(e => ({ name: e.name, value: e.value, frozen: !!e.frozen, min: e.min || null, max: e.max || null })) });
+        savePresets(); live.epick.clear(); message(`Preset ${name} saved. Press it under Saved values to apply it.`); renderLive();
+      } }, 'Save as preset'),
       el('button', { class: 'btn dark', title: 'Put them in a group named by the box; an empty box takes them out', onclick: () => {
         const g = v.value.trim();
         for (const e of epicked) e.group = g || undefined;
@@ -593,13 +685,16 @@ function liveView() {
     const name = el('input', { type: 'text', value: e.name, 'aria-label': 'Name', spellcheck: 'false', onchange: () => { e.name = name.value; saveEntries(); } });
     return [newGroup(i) ? el('tr', { class: 'grp' }, el('th', { colspan: 7, scope: 'colgroup' }, e.group || 'No group')) : null, el('tr', { class: e.addr && live.epick.has(e.addr) ? 'picked' : null }, el('td', { class: 'pick' }, e.addr ? pickBox(live.epick, e.addr) : null), el('td', {}, el('div', { class: 'val' }, name)), el('td', { class: 'live-sub' }, `${SHORT[base(e.kind)]} ${scaleOf(e.kind)}`.trim()),
       el('td', { class: 'live-sub mono', title: e.module ? 'Same place every run' : e.paths?.length ? `Found through ${plural(e.paths.length, 'pointer path')} from the game’s code` : 'Found again by the bytes around it' },
-        e.addr ? el('div', { class: 'ask' }, e.module ? `${e.module}+${e.offset}` : e.paths?.length ? `${e.paths[0].module}${e.paths[0].module.startsWith('THREADSTACK') ? '-' : '+'}${e.paths[0].offset} → ${e.paths[0].offs.length} ${e.paths[0].offs.length === 1 ? 'jump' : 'jumps'}` : e.addr,
-          null)
+        e.addr ? el('div', { class: 'ask' }, e.module ? `${e.module}+${e.offset}` : e.paths?.length ? pathText(e.paths[0]) : e.addr,
+          e.paths?.length > 1 && !e.module ? el('details', { class: 'paths' }, el('summary', {}, `${e.paths.length} paths`),
+            el('ol', {}, e.paths.slice(0, 20).map((p, n) => el('li', {}, pathText(p), n ? el('button', { class: 'link', title: 'Lost after a restart? Keep only a path that still works', onclick: () => { e.paths = [p]; saveEntries(); message(`${e.name} now uses only ${pathText(p)}.`); renderLive(); } }, 'Use only this') : el('span', { class: 'live-sub' }, ' (first)'))))) : null)
           : e.note ? el('div', { class: 'ask' }, el('span', {}, e.note), el('button', { class: 'link', onclick: () => findAgain(e) }, 'Find again')) : 'Finding…'),
       el('td', {}, e.addr ? valueBox(e.addr, e.kind, e.value ?? '', 'data-entry', v => { if (e.frozen) { e.lockValue = v; saveEntries(); } }) : null,
+        e.addr && !textKind(e.kind) ? sparkView(e) : null,
         e.unsure ? el('p', { class: 'live-note', role: 'note' }, 'Not sure this is it. Does the game show this number? ', el('button', { class: 'link', onclick: () => confirmEntry(e) }, 'Yes, it’s right'), ' or Find again.') : null),
       el('td', {}, e.addr ? el('div', { class: 'ask' }, lockBox(e.addr, e.kind, e.frozen, on => { e.frozen = on; e.lockValue = on ? q(`input[data-entry="${e.addr}"]`)?.value : null; saveEntries(); }),
         keyName(i) ? el('span', { class: 'live-sub', title: 'Locks or unlocks it while you play' }, keyName(i)) : null,
+        e.quick != null && live.keys.includes(11 + i) ? el('span', { class: 'live-sub', title: `Ctrl+Alt+Shift+${i + 1} sets it to ${e.quick}` }, `⇧ sets ${e.quick}`) : null,
         e.min ? el('span', { class: 'verdict', title: 'Never drops below this' }, `≥ ${e.min}`) : null,
         e.max ? el('span', { class: 'verdict', title: 'Never goes above this' }, `≤ ${e.max}`) : null) : null),
       el('td', { class: 'act' }, e.addr ? el('button', { class: 'link', title: 'Shows the wrong number? Look for it again; the paths that still work are kept.', onclick: () => findAgain(e) }, 'Find again') : null,

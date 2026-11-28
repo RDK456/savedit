@@ -1,10 +1,10 @@
 {
- "version": "0.0.4",
- "minShell": "0.0.4",
+ "version": "0.0.5",
+ "minShell": "0.0.5",
  "files": {
   "css/app.css": {
-   "sha256": "c38af349e81aef76d33c81e2ecdab28715b4ffb346f7aa63d48f9b7d3e0f9585",
-   "size": 17916
+   "sha256": "4013aa1ac8cee34f360e935879564abbaf2658aed9b266a4d37ee87a6505d2ba",
+   "size": 20459
   },
   "fonts/OFL.txt": {
    "sha256": "c3c8402eec0e31dc9a76851235b1c02a0bb821488b2db8e35bcc2ab60ca8fc2b",
@@ -27,8 +27,8 @@
    "size": 5298
   },
   "js/app.js": {
-   "sha256": "ceadaefae8f7df1d82a7ff520bc0a28ce77ef8a8c0a3f81eea619cf91356f22f",
-   "size": 32394
+   "sha256": "779ed5c9359ec5f7ef9bf46a72ea66a2f2beef1941028fcdebac35601356644b",
+   "size": 40343
   },
   "js/core.js": {
    "sha256": "1e1a8dd85abf30ff3a72e141e9f2125aa5c928b6602d5042f40ba35b949aa9a4",
@@ -63,16 +63,16 @@
    "size": 10501
   },
   "js/live.js": {
-   "sha256": "bce2352eee835805a3adcf1cc1d609b10c33abe6099e5a560df835d77924f0c6",
-   "size": 50653
+   "sha256": "6872d25e05403e787ef125c199ea94c261dccc453d4b36b1abac4dbf96b41a94",
+   "size": 57744
   },
   "js/notes.js": {
-   "sha256": "a92b2d7b5f98f986f099b9efd90c2453d9e8596006a29690ddc96f6297312185",
-   "size": 550
+   "sha256": "7167dfc2c4cb0c17100c8b6a97bf0a4b9617063a250a9603ce4488ce3e6ace9f",
+   "size": 711
   },
   "js/platform.js": {
-   "sha256": "f4a3f8618e1177565718db7b11c66bfd7893a949c1bd0c9ab31f324f03d0b74b",
-   "size": 3076
+   "sha256": "191620e353893b9104ded5a541828f2ad8a1a4189eadaaaf05a292bba5eb1e33",
+   "size": 3067
   },
   "vendor/jszip.min.js": {
    "sha256": "acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e",
