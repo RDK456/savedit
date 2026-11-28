@@ -569,11 +569,7 @@ const opt = (list, cur) => list.map(([k, l]) => el('option', { value: k, selecte
 const toggle = (id, label, on, title) => el('label', { class: 'live-opt', title }, el('input', { type: 'checkbox', class: 'check', id, checked: on }), label);
 
 function pickerView(sheet) {
-  if (!store.get('tour-live', false)) sheet.prepend(el('aside', { class: 'tip tour', 'aria-label': 'How it works' }, el('b', {}, 'How it works'),
-    el('ol', {}, el('li', {}, 'Start the game, then pick it below.'), el('li', {}, 'Type a number you see in the game and press First scan. Change it in the game, scan again until a few are left.'),
-      el('li', {}, 'Change it, lock it, or Save it. Saved values lock with Ctrl+Alt+1 to 9 while you play.')),
-    el('button', { class: 'btn dark', onclick: () => { store.set('tour-live', true); renderLive(); } }, 'Got it')));
-  sheet.prepend(tip('Start the game first, then pick it here. Use this only on single-player games: online games and anti-cheat can ban accounts for it.'));
+  sheet.prepend(tip('Start the game, then pick it here. Single-player games only: online games and anti-cheat can ban accounts for it.'));
   const f = live.filter.toLowerCase();
   const list = (live.procs || []).filter(p => !f || p.name.toLowerCase().includes(f) || p.title.toLowerCase().includes(f) || String(p.pid) === f);
   const find = el('input', { type: 'search', class: 'live-input', placeholder: 'Filter by name or window title', value: live.filter, 'aria-label': 'Filter running programs',
@@ -594,7 +590,7 @@ function pickerView(sheet) {
 // the scan trail: each scan's count, so you see the matches narrow (48,213 -> 1,204 -> 37 -> 1)
 const MODE_TEXT = Object.fromEntries([...FIRST_MODES, ...NEXT_MODES]);
 function trailView() {
-  if (!live.trail?.length) return null;
+  if (!(live.trail?.length > 1)) return null; // one scan: the count is already in the title row
   return el('ol', { class: 'trail', 'aria-label': 'Scans so far' }, live.trail.slice(-8).map(t => el('li', {},
     el('span', { class: 'n' }, `${t.count.toLocaleString()}${t.capped ? '+' : ''}`),
     el('span', { class: 'how' }, [MODE_TEXT[t.mode] || t.mode, t.value].filter(Boolean).join(' ')))));
@@ -624,7 +620,7 @@ function liveView() {
     : !r ? 'Type a number you can see in the game, like your gold, and press First scan. No number on screen (a health bar)? Pick Unknown starting value.'
     : r.snapshot ? `Saved ${r.count.toLocaleString()} possible places. Make the value change in the game, then pick Decreased, Increased or Changed and press Next scan.`
       : r.count === 1 && live.verdict[r.hits[0]?.addr]?.score <= 0 ? 'This is only a copy the game shows: it puts the number back. Press Look for the hidden source to search every other way the game may store it.'
-      : r.count > 1 ? 'Make the value change in the game (spend some gold, take a hit), then press Next scan with the new value, or with Decreased / Increased. Once only a few are left, press Tag them all to see which one the game shows.'
+      : r.count > 1 ? 'Make the value change in the game (spend some gold, take a hit), then press Next scan with the new value, or with Decreased / Increased. Once only a few are left, More ways › Tag them all shows which one the game uses.'
         : r.count === 1 ? 'Found it. Change the value below, tick Lock to keep it from changing, or Save it to find it again next time.'
           : live.mode === 'name' ? 'Nothing has that name. Try a shorter part of it (coin, gold), or search by the number instead: many games keep names only in their compiled code.'
           : 'Nothing matched. Check the type, or press New scan and try Unknown starting value: some games store a number differently from how they show it (times 10, or scrambled).'));
@@ -640,20 +636,22 @@ function liveView() {
   const value2 = needs && ['between', 'name'].includes(live.mode) ? el('input', { id: 'liveValue2', type: 'text', class: 'live-input short', value: live.value2, inputmode: 'decimal', onkeydown: keys,
     placeholder: live.mode === 'name' ? 'Value now' : 'To', 'aria-label': live.mode === 'name' ? 'Value it has now, optional' : 'Upper value' }) : null;
   const kind = el('select', { id: 'liveKind', class: 'live-select', 'aria-label': 'Value type', disabled: !!r || live.busy, onchange: () => { live.value = q('#liveValue')?.value ?? ''; live.kind = kind.value; renderLive(); } }, opt(LIVE_KINDS, live.kind));
+  const helpers = live.busy ? [] : [
+    r && !r.snapshot && r.count > 1 && r.count <= 200 && !live.tags && !text && !live.guide ? ['Find the real one', findReal, 'Briefly sets each match to a test number to see which one the game really uses'] : null,
+    r && !r.snapshot && r.count > 1 && r.count <= 50 && !live.tags && !text && !live.guide ? ['Tag them all', tagAll, 'Give every match its own number, then type the one the game shows'] : null,
+    r && r.count === 1 && !live.near ? ['Find a value next to it', () => nextTo(r.hits[0].addr)] : null,
+    Object.keys(live.verdict).length ? ['Hide copies', hideCopies] : null,
+    r && r.count && !live.tags && live.kind !== 'any' && r.hits.every(h => (live.verdict[h.addr]?.score ?? 1) <= 0) ? ['Look for the hidden source', hiddenSource, 'Every match is a copy. Search all number types and scales for the value the copies show'] : null,
+    !r || (r.count === 0 && !live.guide) ? ['Find a scrambled value', guide, 'Some games scramble values: find it by how it changes instead'] : null,
+  ];
   sheet.append(el('div', { class: 'live-bar' }, mode, value, value2, kind,
     el('button', { class: 'btn primary', disabled: live.busy, onclick: go }, icon('search'), r ? 'Next scan' : 'First scan'),
-    r && !r.snapshot && r.count > 1 && r.count <= 200 && !live.tags && !text && !live.guide ? el('button', { class: 'btn dark', disabled: live.busy, title: 'Briefly sets each match to a test number to see which one the game really uses', onclick: findReal }, icon('check'), 'Find the real one') : null,
-    r && !r.snapshot && r.count > 1 && r.count <= 50 && !live.tags && !text && !live.guide ? el('button', { class: 'btn dark', disabled: live.busy, title: 'Give every match its own number, then type the one the game shows', onclick: tagAll }, icon('search'), 'Tag them all') : null,
-    r && r.count === 1 && !live.near ? el('button', { class: 'btn dark', onclick: () => nextTo(r.hits[0].addr) }, icon('right'), 'Find a value next to it') : null,
-    Object.keys(live.verdict).length ? el('button', { class: 'btn dark', disabled: live.busy, onclick: hideCopies }, icon('x'), 'Hide copies') : null,
-    r && r.count && !live.tags && live.kind !== 'any' && r.hits.every(h => (live.verdict[h.addr]?.score ?? 1) <= 0) ? el('button', { class: 'btn dark', disabled: live.busy, title: 'Every match is a copy. Search all number types and scales for the value the copies show', onclick: hiddenSource }, icon('search'), 'Look for the hidden source') : null,
-    r ? el('button', { class: 'btn dark', disabled: live.busy || !!live.tags, onclick: newScan }, icon('refresh'), 'New scan') : null,
-    el('button', { id: 'liveUndo', class: 'btn dark', hidden: !live.undo.length, title: 'Put back the values from before your last change (Ctrl+Z)', onclick: liveUndo }, icon('undo'), 'Undo change')));
-  if (!r) sheet.append(el('div', { class: 'live-bar live-opts' },
+    r ? el('button', { class: 'btn ghost', disabled: live.busy || !!live.tags, onclick: newScan }, icon('refresh'), 'New scan') : null,
+    el('button', { id: 'liveUndo', class: 'btn ghost', hidden: !live.undo.length, title: 'Put back the values from before your last change (Ctrl+Z)', onclick: liveUndo }, icon('undo'), 'Undo change'),
+    menu('More ways', helpers)));
+  if (!r) sheet.append(el('details', { class: 'live-more' }, el('summary', {}, 'Options'), el('div', { class: 'live-bar live-opts' },
     text ? (live.kind === 'aob' ? null : toggle('liveCi', 'Ignore upper/lower case', live.ci)) : toggle('liveBe', 'Big-endian (consoles, emulators)', live.be, 'Byte order used by PowerPC consoles and some emulators'),
-    toggle('liveMapped', 'Include shared memory', live.mapped, 'Also search memory shared with other programs; emulators often keep the game there. Slower.')));
-  if (!r || (r.count === 0 && !live.guide)) sheet.append(el('p', { class: 'more' }, r ? 'Still not found? ' : 'Can’t find it by its number? Some games scramble values. ',
-    el('button', { class: 'link', disabled: live.busy, onclick: guide }, 'Find a scrambled value')));
+    toggle('liveMapped', 'Include shared memory', live.mapped, 'Also search memory shared with other programs; emulators often keep the game there. Slower.'))));
   if (live.near && !r) sheet.append(el('p', { class: 'more' }, `Searching only next to ${live.near}, where related values (stars, lives, ammo) are often stored. `,
     el('button', { class: 'link', onclick: () => { live.near = null; renderLive(); } }, 'Search everywhere instead')));
   if (live.tags) {
@@ -676,7 +674,8 @@ function liveView() {
       for (const h of picked) if (!live.entries.some(e => e.addr === h.addr)) await addEntry(h).catch(() => {});
       live.pick.clear(); renderLive();
     } }, icon('download'), 'Save all')]) || '');
-    sheet.append(table([pickAll(live.pick, r.hits.map(h => h.addr)), r.hits.some(h => h.label) ? 'Name' : 'Address', any ? 'Type' : null, 'Value', 'Lock', '', 'Is it the one?'].filter(x => x !== null), [...r.hits].sort((a, b) => (live.verdict[b.addr]?.score ?? 0.5) - (live.verdict[a.addr]?.score ?? 0.5)).map(h => {
+    const judged = Object.keys(live.verdict).length || live.tags || r.count === 1;
+    sheet.append(table([pickAll(live.pick, r.hits.map(h => h.addr)), r.hits.some(h => h.label) ? 'Name' : 'Address', any ? 'Type' : null, 'Value', 'Lock', '', judged ? 'Is it the one?' : null].filter(x => x !== null), [...r.hits].sort((a, b) => (live.verdict[b.addr]?.score ?? 0.5) - (live.verdict[a.addr]?.score ?? 0.5)).map(h => {
       const v = live.verdict[h.addr], tag = live.tags?.[h.addr];
       const test = el('div', { class: 'ask' }, tag ? el('span', { class: 'verdict best' }, `Tagged ${tag.t}`) : null,
         v ? el('span', { class: v.score >= 3 ? 'verdict best' : v.score <= 0 ? 'verdict no' : 'verdict' }, v.note) : null,
@@ -686,17 +685,19 @@ function liveView() {
         el('td', {}, valueBox(h.addr, h.kind, h.value, 'data-addr')), el('td', {}, lockBox(h.addr, h.kind, h.frozen)),
         el('td', { class: 'act' }, live.refind ? el('button', { class: 'link', onclick: () => addEntry(h) }, `Use for ${live.refind.name}`)
           : el('button', { class: 'link', disabled: saved, onclick: () => addEntry(h) }, saved ? 'Saved' : 'Save'),
-          r.count <= 5 ? el('button', { class: 'link', title: 'Show the values stored next to it', onclick: () => lookAround(h.addr, h.kind, h.label || h.addr) }, 'Around') : null), el('td', {}, test));
+          r.count <= 5 ? el('button', { class: 'link', title: 'Show the values stored next to it', onclick: () => lookAround(h.addr, h.kind, h.label || h.addr) }, 'Around') : null), judged ? el('td', {}, test) : null);
     })));
   }
   if (r && !r.snapshot && r.count > r.hits.length) sheet.append(el('p', { class: 'more' }, `Showing ${r.hits.length} of ${r.count.toLocaleString()}${r.capped ? '+' : ''}. Narrow it down with Next scan.`));
   if (live.around) sheet.append(...aroundView());
   sheet.append(el('div', { class: 'live-bar live-saved' }, el('h2', { class: 'live-h' }, 'Saved values'),
-    live.entries.length ? el('button', { class: 'btn dark', title: 'A small window that stays over the game', onclick: () => setCompact(true) }, icon('copy'), 'Small window') : null,
-    live.entries.length ? el('button', { class: 'btn dark', onclick: exportEntries }, icon('download'), 'Export') : null,
-    el('button', { class: 'btn dark', onclick: importEntries }, icon('open'), 'Import'),
-    live.entries.length ? el('button', { class: 'btn dark', title: 'Copy them as text to paste in a chat', onclick: copyEntries }, icon('copy'), 'Copy') : null,
-    el('button', { class: 'btn dark', title: 'Add values someone copied', onclick: pasteEntries }, 'Paste')));
+    live.entries.length ? el('button', { class: 'btn ghost', title: 'A small window that stays over the game', onclick: () => setCompact(true) }, icon('copy'), 'Small window') : null,
+    menu('Share', [
+      live.entries.length ? ['Copy, to paste in a chat', copyEntries] : null,
+      ['Paste values someone copied', pasteEntries],
+      live.entries.length ? ['Export to a file', exportEntries] : null,
+      ['Import a file or Cheat Engine table', importEntries],
+    ], 'download')));
   if (live.presets.length) sheet.append(el('div', { class: 'live-bar presets', role: 'group', 'aria-label': 'Presets' }, el('span', { class: 'more' }, 'Presets'),
     live.presets.map(p => el('span', { class: 'preset' }, el('button', { class: 'btn dark', title: p.items.map(x => `${x.name} ${x.value}${x.frozen ? ' locked' : ''}`).join(', '), onclick: () => applyPreset(p) }, icon('zap'), p.name),
       el('button', { class: 'link', 'aria-label': `Delete preset ${p.name}`, onclick: () => { live.presets = live.presets.filter(x => x !== p); savePresets(); renderLive(); } }, icon('x'))))));
@@ -741,14 +742,15 @@ function liveView() {
       } }, icon('x'), 'Remove')].filter(Boolean);
   }));
   const grouped = live.entries.some(e => e.group), newGroup = i => grouped && (i === 0 || (live.entries[i].group || '') !== (live.entries[i - 1].group || ''));
-  if (live.entries.length) sheet.append(table([pickAll(live.epick, found.map(e => e.addr)), 'Name', 'Type', 'Where', 'Value', 'Lock', ''], live.entries.flatMap((e, i) => {
+  if (live.entries.length) sheet.append(table([pickAll(live.epick, found.map(e => e.addr)), 'Name', 'Value', 'Lock', ''], live.entries.flatMap((e, i) => {
     const name = el('input', { type: 'text', value: e.name, 'aria-label': 'Name', spellcheck: 'false', onchange: () => { e.name = name.value; saveEntries(); } });
-    return [newGroup(i) ? el('tr', { class: 'grp' }, el('th', { colspan: 7, scope: 'colgroup' }, e.group || 'No group')) : null, el('tr', { class: e.addr && live.epick.has(e.addr) ? 'picked' : null }, el('td', { class: 'pick' }, e.addr ? pickBox(live.epick, e.addr) : null), el('td', {}, el('div', { class: 'val' }, name)), el('td', { class: 'live-sub' }, `${SHORT[base(e.kind)]} ${scaleOf(e.kind)}`.trim()),
-      el('td', { class: 'live-sub mono', title: e.module ? 'Same place every run' : e.paths?.length ? `Found through ${plural(e.paths.length, 'pointer path')} from the game’s code` : 'Found again by the bytes around it' },
+    return [newGroup(i) ? el('tr', { class: 'grp' }, el('th', { colspan: 5, scope: 'colgroup' }, e.group || 'No group')) : null, el('tr', { class: e.addr && live.epick.has(e.addr) ? 'picked' : null }, el('td', { class: 'pick' }, e.addr ? pickBox(live.epick, e.addr) : null),
+      el('td', { class: 'entry-name' }, el('div', { class: 'val' }, name), el('div', { class: 'live-sub entry-where', title: e.module ? 'Same place every run' : e.paths?.length ? `Found through ${plural(e.paths.length, 'pointer path')} from the game’s code` : 'Found again by the bytes around it' },
+        el('span', {}, `${SHORT[base(e.kind)]} ${scaleOf(e.kind)}`.trim(), ' · '),
         e.addr ? el('div', { class: 'ask' }, e.module ? `${e.module}+${e.offset}` : e.paths?.length ? pathText(e.paths[0]) : e.addr,
           e.paths?.length > 1 && !e.module ? el('details', { class: 'paths' }, el('summary', {}, `${e.paths.length} paths`),
             el('ol', {}, e.paths.slice(0, 20).map((p, n) => el('li', {}, pathText(p), n ? el('button', { class: 'link', title: 'Lost after a restart? Keep only a path that still works', onclick: () => { e.paths = [p]; saveEntries(); message(`${e.name} now uses only ${pathText(p)}.`); renderLive(); } }, 'Use only this') : el('span', { class: 'live-sub' }, ' (first)'))))) : null)
-          : e.note ? el('div', { class: 'ask' }, el('span', {}, e.note), el('button', { class: 'link', onclick: () => findAgain(e) }, 'Find again')) : 'Finding…'),
+          : e.note ? el('div', { class: 'ask' }, el('span', {}, e.note), el('button', { class: 'link', onclick: () => findAgain(e) }, 'Find again')) : 'Finding…')),
       el('td', {}, e.addr ? valueBox(e.addr, e.kind, e.value ?? '', 'data-entry', v => { if (e.frozen) { e.lockValue = v; saveEntries(); } }) : null,
         e.addr && !textKind(e.kind) ? sparkView(e) : null,
         e.unsure ? el('p', { class: 'live-note', role: 'note' }, 'Not sure this is it. Does the game show this number? ', el('button', { class: 'link', onclick: () => confirmEntry(e) }, 'Yes, it’s right'), ' or Find again.') : null),
@@ -757,9 +759,11 @@ function liveView() {
         e.quick != null && live.keys.includes(11 + i) ? el('span', { class: 'live-sub', title: `Ctrl+Alt+Shift+${i + 1} sets it to ${e.quick}` }, `⇧ sets ${e.quick}`) : null,
         e.min ? el('span', { class: 'verdict', title: 'Never drops below this' }, `≥ ${e.min}`) : null,
         e.max ? el('span', { class: 'verdict', title: 'Never goes above this' }, `≤ ${e.max}`) : null) : null),
-      el('td', { class: 'act' }, e.addr ? el('button', { class: 'link', title: 'Shows the wrong number? Look for it again; the paths that still work are kept.', onclick: () => findAgain(e) }, 'Find again') : null,
-        e.addr ? el('button', { class: 'link', title: 'Show the values stored next to it', onclick: () => lookAround(e.addr, e.kind, e.name) }, 'Around') : null,
-        el('button', { class: 'link', 'aria-label': `Remove ${e.name}`, onclick: async () => { if (e.addr && e.frozen) await call('live_freeze', { addr: e.addr, kind: e.kind, on: false }).catch(() => {}); if (e.addr && (e.min || e.max)) await setRange(e).catch(() => {}); live.entries.splice(i, 1); saveEntries(); renderLive(); } }, icon('x'))))].filter(Boolean);
+      el('td', { class: 'act' }, menu('', [
+        e.addr ? ['Find again', () => findAgain(e), 'Shows the wrong number? Look for it again; the paths that still work are kept.'] : null,
+        e.addr ? ['Values around it', () => lookAround(e.addr, e.kind, e.name)] : null,
+        ['Remove', async () => { if (e.addr && e.frozen) await call('live_freeze', { addr: e.addr, kind: e.kind, on: false }).catch(() => {}); if (e.addr && (e.min || e.max)) await setRange(e).catch(() => {}); live.entries.splice(i, 1); saveEntries(); renderLive(); }],
+      ])))].filter(Boolean);
   })));
   const meta = [el('span', {}, `Process ${live.pid}${live.bits === 32 ? ' · 32-bit' : ''}`), r ? el('span', {}, `${r.count.toLocaleString()}${r.capped ? '+' : ''} ${r.snapshot ? 'possible places' : r.count === 1 ? 'match' : 'matches'}`) : null,
     el('button', { class: 'link light', onclick: detach }, 'Pick another program')];

@@ -1,13 +1,11 @@
 // What's new, shown once after an update. Update it with each release.
 const NOTES = {
-  version: '0.0.7',
+  version: '0.0.8',
   items: [
-    'Every save keeps the version it replaced (the last 20): Changes › Earlier versions, to compare or restore.',
-    'Files no format reads show their bytes as rows of hex you can edit.',
-    'A warning when a save sits in Steam Cloud’s folder, which can put the old file back.',
-    'Changes › Copy as a table, to paste your edits in a spreadsheet or a message.',
-    'Live game: Import reads Cheat Engine tables (.CT): addresses and pointers only, scripts are never run.',
-    'Live game: name the values around a found one before saving them.',
-    'Live game: pick a game with saved values as soon as it starts (an option on the program list).',
+    'A simpler layout: fewer buttons on every screen; things you need now and then are in small menus.',
+    'Start screen: one list of your saves; the list of supported games is folded at the bottom.',
+    'Live game: More ways holds the extra finding tools; Share holds copy, paste, export and import.',
+    'Saved values: type and place sit under each name; Find again, Around and Remove are in the ··· menu.',
+    'Save a copy moved to Ctrl+Shift+S and Ctrl+K; unsaved changes show as a dot on the Changes icon.',
   ],
 };

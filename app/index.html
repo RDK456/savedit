@@ -27,6 +27,7 @@
     <symbol id="i-diff" viewBox="0 0 24 24"><path d="M12 3v14"/><path d="M5 10h14"/><path d="M5 21h14"/></symbol>
     <symbol id="i-cmd" viewBox="0 0 24 24"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
     <symbol id="i-enter" viewBox="0 0 24 24"><path d="M20 4v7a4 4 0 0 1-4 4H4"/><path d="m9 10-5 5 5 5"/></symbol>
   </defs>
 </svg>
@@ -37,7 +38,6 @@
   <button id="railDoc" aria-label="This save" disabled><svg class="i" aria-hidden="true"><use href="#i-file"/></svg><span class="tipname">This save</span></button>
   <button id="railLive" aria-label="Live game" hidden><svg class="i" aria-hidden="true"><use href="#i-zap"/></svg><span class="tipname">Live game</span></button>
   <button id="railChanges" aria-label="Changes and compare" disabled><svg class="i" aria-hidden="true"><use href="#i-diff"/></svg><span class="tipname">Changes and compare</span></button>
-  <button id="railCmd" aria-label="Jump to (Ctrl+K)"><svg class="i" aria-hidden="true"><use href="#i-cmd"/></svg><span class="tipname">Jump to · Ctrl+K</span></button>
   <span class="gap"></span>
   <button id="railTheme" aria-label="Switch theme"><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg><span class="tipname">Switch theme</span></button>
 </nav>
@@ -52,7 +52,7 @@
   </form>
   <div class="actions">
     <button id="open" class="btn ghost" title="Open a save (Ctrl+O)"><svg class="i" aria-hidden="true"><use href="#i-open"/></svg>Open</button>
-    <button id="saveAs" class="btn ghost" title="Save a copy (Ctrl+Shift+S)" disabled><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Save a copy</button>
+    <button id="saveAs" hidden class="btn ghost" title="Save a copy (Ctrl+Shift+S)" disabled><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Save a copy</button>
     <button id="save" class="btn primary" title="Save (Ctrl+S)" disabled><svg class="i" aria-hidden="true"><use href="#i-save"/></svg>Save</button>
   </div>
 </header>
@@ -71,12 +71,12 @@
 </div>
 
 <footer class="status">
-  <span id="stFile">No file open</span>
+  <span id="stFile" hidden>No file open</span>
   <label class="fmt" id="fmtWrap" hidden>Read as <select id="fmt"><option value="">Auto-detect</option></select></label>
-  <button id="stChanges" class="st-changes" title="Review changes" disabled></button>
+  <button id="stChanges" hidden class="st-changes" title="Review changes" disabled></button>
   <span id="stMsg" role="status" class="st-msg"></span>
   <span id="stUpdate" class="st-update"></span>
-  <button id="stTheme" class="st-theme" title="Switch between light, dark, and following Windows"></button>
+  <button id="stTheme" hidden class="st-theme" title="Switch between light, dark, and following Windows"></button>
 </footer>
 
 <div id="drop" class="drop" hidden><div>Drop the save file to open it</div></div>

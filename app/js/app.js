@@ -471,19 +471,15 @@ function startView() {
   const news = seen && seen !== NOTES.version ? el('aside', { class: 'tip news', role: 'status' }, el('b', {}, `New in ${NOTES.version}`),
     el('div', { class: 'ask' }, el('ul', {}, NOTES.items.map(t => el('li', {}, t))),
       el('button', { class: 'link', onclick: () => { store.set('seen-version', NOTES.version); renderPage(); } }, 'Got it'))) : null;
-  // the question here is "which save do I open?": the saves lead, opening and formats sit beside them
+  // one question here, "which save do I open?": one column, the saves first, the format list folded away
   return [
-    band('Open a save', [el('span', {}, 'Everything stays on this computer.')]),
+    band('Open a save', [el('span', {}, platform.desktop ? 'Pick one below, press Open, or drop a save anywhere in this window.' : 'Press Open, or drop a save anywhere in this window.')]),
     news ? el('div', { class: 'start-news' }, news) : null,
     el('div', { class: 'home' },
-      el('div', { class: 'home-main' }, platform.desktop ? startLists() : el('p', { class: 'more' }, 'Drop a save file anywhere in this window, or press Open a save.')),
-      el('aside', { class: 'side' },
-        el('section', { class: 'panel' }, el('h2', {}, 'Drop a save anywhere'),
-          el('p', {}, platform.desktop
-            ? 'Or open one from the game’s save folder. Saving keeps the untouched original next to it as a .bak file.'
-            : 'Or open one from the game’s save folder. Saving downloads the edited copy; keep the original somewhere safe.')),
-        el('section', { class: 'panel' }, el('h2', {}, 'Reads these games'),
-          el('dl', {}, rows.flatMap(([a, b]) => [el('dt', {}, a), el('dd', {}, b)]))))),
+      platform.desktop ? startLists() : null,
+      el('details', { class: 'formats-note' }, el('summary', {}, 'Which games does it read?'),
+        el('dl', {}, rows.flatMap(([a, b]) => [el('dt', {}, a), el('dd', {}, b)])),
+        el('p', { class: 'more' }, platform.desktop ? 'Saving keeps the untouched original next to it as a .bak file.' : 'Saving downloads the edited copy; keep the original somewhere safe.'))),
   ];
 }
 // recent files and the saves found in the usual folders (Unity LocalLow, Unreal SaveGames, Saved Games, Steam Cloud…)
@@ -551,6 +547,7 @@ function renderStatus() {
   $('topFile').textContent = file ? file.name : '';
   $('railDoc').disabled = !doc;
   $('railChanges').disabled = !doc;
+  $('railChanges').classList.toggle('dirty', !!doc && unsaved);
   $('fmtWrap').hidden = !doc && !file;
   if (doc && !$('fmt').value) $('fmt').title = `Detected: ${fmt.label}`;
   const c = $('stChanges');
@@ -576,11 +573,19 @@ function renderPage() {
   page.replaceChildren(...[].concat(view === 'live' ? liveView() : view === 'start' || !doc ? startView() : view === 'search' ? searchView(q) : view === 'changes' ? changesView() : pageView()).filter(Boolean));
 }
 function renderAll() { renderPage(); renderToc(); renderStatus(); }
+// a small menu for actions you need now and then: a <details> that closes after a pick or a click elsewhere
+function menu(label, items, ic = 'more') {
+  const list = items.filter(Boolean);
+  if (!list.length) return null;
+  return el('details', { class: 'menu', ontoggle: e => { if (e.target.open) e.target.lastChild.scrollIntoView({ block: 'nearest' }); } }, el('summary', { class: 'btn ghost', 'aria-label': label ? null : 'More actions', title: label ? null : 'More actions' }, icon(ic), label),
+    el('div', { class: 'menu-list', role: 'menu' }, list.map(([text, fn, title]) => el('button', { role: 'menuitem', title: title || null, onclick: e => { e.target.closest('details').open = false; fn(); } }, text))));
+}
+addEventListener('click', e => { for (const d of document.querySelectorAll('details.menu[open]')) if (!d.contains(e.target)) d.open = false; });
+addEventListener('keydown', e => { if (e.key === 'Escape') for (const d of document.querySelectorAll('details.menu[open]')) { d.open = false; d.querySelector('summary').focus(); } });
 // the icon rail: screens at the top, the theme at the foot
 $('railHome').onclick = () => { view = 'start'; $('search').value = ''; renderAll(); };
 $('railDoc').onclick = () => { if (doc) { $('search').value = ''; go(chain); } };
 $('railChanges').onclick = () => $('stChanges').click();
-$('railCmd').onclick = () => palette();
 $('railTheme').onclick = () => $('stTheme').click();
 function refresh() { const top = $('page').scrollTop; renderAll(); $('page').scrollTop = top; }
 function go(c) { chain = c; view = 'page'; renderAll(); $('page').scrollTop = 0; $('page').focus({ preventScroll: true }); }
@@ -643,6 +648,7 @@ function palette() {
     platform.desktop ? ['Live game: change values in a running game', '', () => typeof openLive === 'function' && openLive()] : null,
     doc ? ['Changes and compare', '', () => { view = 'changes'; renderAll(); }] : null,
     doc ? ['Save', 'Ctrl+S', () => save(false)] : null,
+    doc ? ['Save a copy…', 'Ctrl+Shift+S', () => save(true)] : null,
     ['Switch theme', '', () => $('stTheme').click()],
     ...store.get('recent', []).map(r => [`Open ${r.name}`, dirOf(r.path), () => openPath(r.path)]),
     ...(found || []).slice(0, 40).map(f => [`Open ${f.game}: ${f.path.split(/[\\/]/).pop()}`, ago(f.modified * 1000), () => openPath(f.path)]),
