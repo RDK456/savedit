@@ -21,6 +21,7 @@ const platform = (() => {
         return { path: p, name: base(p), message: `Saved a copy as ${base(p)}.` };
       },
       startup: () => invoke('startup_file'),
+      findSaves: () => invoke('find_saves'),
       onDrop(open, show) {
         T.event.listen('tauri://drag-enter', () => show(true));
         T.event.listen('tauri://drag-leave', () => show(false));

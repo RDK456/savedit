@@ -2,6 +2,8 @@
 mod content;
 mod live;
 mod live_os;
+mod saves;
+mod hotkeys;
 
 use std::path::{Path, PathBuf};
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -43,7 +45,7 @@ async fn open_dialog(app: AppHandle) -> Option<String> {
 async fn save_dialog(app: AppHandle, current: String) -> Option<String> {
     let p = Path::new(&current);
     let mut d = app.dialog().file().set_title("Save a copy as");
-    if let Some(dir) = p.parent() { d = d.set_directory(dir); }
+    if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) { d = d.set_directory(dir); }
     if let Some(n) = p.file_name() { d = d.set_file_name(n.to_string_lossy()); }
     d.blocking_save_file().and_then(|f| f.into_path().ok()).map(|p| p.display().to_string())
 }
@@ -79,7 +81,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            read_file, write_file, open_dialog, save_dialog, startup_file,
+            read_file, write_file, open_dialog, save_dialog, startup_file, saves::find_saves, hotkeys::live_hotkeys, hotkeys::live_compact,
             content::update_check, content::update_apply, content::shell_update,
             live::live_processes, live::live_attach, live::live_detach, live::live_scan, live::live_read, live::live_write, live::live_freeze, live::live_keep, live::live_pid, live::live_progress, live::live_cancel, live::live_elevate, live::live_values, live::live_by_name, live::live_locate, live::live_signature, live::live_resolve, live::live_paths, live::live_paths_still
         ])

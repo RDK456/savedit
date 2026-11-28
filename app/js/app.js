@@ -35,6 +35,16 @@ const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const sizeText = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 const TYPE = { int: 'Whole number', num: 'Number', float: 'Decimal', str: 'Text', bool: 'On / off', hex: 'Bytes (hex)', ro: 'Read-only' };
 
+// theme: follows Windows unless picked here; remembered per computer
+const THEMES = ['auto', 'light', 'dark'], THEME_TEXT = { auto: 'Theme: auto', light: 'Theme: light', dark: 'Theme: dark' };
+let theme = (() => { try { return localStorage.getItem('theme') || 'auto'; } catch { return 'auto'; } })();
+function applyTheme() {
+  if (theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme;
+  $('stTheme').textContent = THEME_TEXT[theme];
+}
+$('stTheme').onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % 3]; try { localStorage.setItem('theme', theme); } catch {} applyTheme(); };
+applyTheme();
+
 function banner(msg) { $('bannerText').textContent = msg; $('banner').hidden = !msg; }
 function message(msg) { $('stMsg').textContent = msg || ''; }
 $('bannerClose').onclick = () => banner('');
@@ -43,10 +53,25 @@ $('bannerClose').onclick = () => banner('');
 for (const f of FORMATS) $('fmt').append(el('option', { value: f.id }, f.label));
 const ctx = { ask: async msg => prompt(msg) };
 
+// recently opened saves (desktop: real paths), newest first
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+let found = null; // saves found on this computer, looked up once per run
+function remember(f) {
+  if (!f.path) return;
+  store.set('recent', [{ path: f.path, name: f.name, at: Date.now() }, ...store.get('recent', []).filter(r => r.path !== f.path)].slice(0, 8));
+}
+async function openPath(path) {
+  try { openFile(await platform.read(path)); }
+  catch (e) { banner(`Could not open ${path}: ${e.message || e}`); store.set('recent', store.get('recent', []).filter(r => r.path !== path)); renderPage(); }
+}
+const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 43200 ? `${Math.round(m / 1440)} days ago` : new Date(ms).toLocaleDateString(); };
+const dirOf = p => p.replace(/[\\/][^\\/]*$/, '');
+
 async function openFile(f, err) {
   if (err || !f) { if (err) banner(`Could not open the file: ${err.message || err}`); return; }
   if (unsaved && !confirm('You have unsaved changes. Open another file and lose them?')) return;
   file = f; $('fmt').value = '';
+  remember(f);
   await parseFile('');
 }
 
@@ -59,7 +84,7 @@ async function parseFile(forced) {
   for (const f of order) {
     try { doc = await f.open(bytes, name, ctx); fmt = f; break; } catch (e) { error = e; }
   }
-  edits.clear(); unsaved = false; chain = []; $('search').value = ''; banner('');
+  edits.clear(); unsaved = false; chain = []; compare = null; $('search').value = ''; banner('');
   if (!doc) { view = 'start'; banner(`“${name}” could not be read as ${forced ? order[0].label : 'any supported format'}: ${error?.message}`); return renderAll(); }
   view = 'page';
   message(fmt.id === 'raw' ? 'Unknown format: search for a number from the game.' : '');
@@ -166,7 +191,7 @@ function revert(id) { const e = edits.get(id); if (!e) return; e.set(e.orig); ed
 
 // ---- pages ----
 function sectionColor(c = chain) {
-  if (!c.length) return 'var(--ink)';
+  if (!c.length) return 'var(--bar)';
   const tops = kidsOf(doc.root).filter(([, h, k]) => isContainer(h[k]));
   const i = tops.findIndex(([, h, k]) => h[k] === c[0].node);
   return SECTION[(i < 0 ? 0 : i) % SECTION.length];
@@ -185,7 +210,7 @@ const kindText = node => (node[LABEL] ? `${node[LABEL]} · ` : '') + countText(n
 
 function tip(text) { return el('aside', { class: 'tip' }, el('b', {}, 'Tip'), el('p', {}, text)); }
 
-const COLS = { Field: 'c-name', 'Game engine': 'c-name', Type: 'c-type', '': 'c-act' };
+const COLS = { Field: 'c-name', 'Game engine': 'c-name', Game: 'c-name', File: 'c-name', Type: 'c-type', Changed: 'c-type', Opened: 'c-type', '': 'c-act' };
 const thead = head => el('thead', {}, el('tr', {}, head.map(h => el('th', { scope: 'col', class: COLS[h] }, h))));
 function table(head, rows) { return el('table', {}, thead(head), el('tbody', {}, rows)); }
 
@@ -248,7 +273,42 @@ function searchView(q) {
       return row;
     })));
   }
-  return [band(`“${q}”`, [el('span', {}, `Search in ${file.name}`), el('span', {}, $('hits').textContent)], 'var(--ink)'), sheet];
+  return [band(`“${q}”`, [el('span', {}, `Search in ${file.name}`), el('span', {}, $('hits').textContent)], 'var(--bar)'), sheet];
+}
+
+// every value in a save by its path, to compare two versions of it
+function leaves(root, max = 50000) {
+  const out = new Map(), seen = new Set();
+  (function walk(n, at) {
+    for (const [l, h, k] of kidsOf(n)) {
+      if (out.size >= max) return;
+      const v = h[k], p = at ? `${at} › ${l}` : l;
+      if (isContainer(v)) { if (!seen.has(v)) { seen.add(v); walk(v, p); } }
+      else out.set(p, display(isBox(v) ? v.v : v));
+    }
+  })(root, '');
+  return out;
+}
+let compare = null; // {rows, error} against the .bak backup
+async function compareBak() {
+  compare = { busy: true }; renderPage();
+  try {
+    const bak = await platform.read(file.path + '.bak');
+    const old = await fmt.open(bak.bytes, file.name, ctx);
+    const a = leaves(old.root), b = leaves(doc.root), rows = [];
+    for (const [p, v] of b) if (a.get(p) !== v) rows.push([p, a.has(p) ? a.get(p) : '(not there)', v]);
+    for (const [p, v] of a) if (!b.has(p)) rows.push([p, v, '(gone)']);
+    compare = { rows };
+  } catch (e) { compare = { error: /os error 2|not find|No such/i.test(String(e)) ? 'There is no .bak yet: it is made the first time you save this file.' : `Could not read the .bak: ${e.message || e}` }; }
+  renderPage();
+}
+function compareTable() {
+  if (compare.busy) return el('p', { class: 'more' }, 'Comparing…');
+  if (compare.error) return el('p', { class: 'more' }, compare.error);
+  if (!compare.rows.length) return el('p', { class: 'more' }, 'Nothing differs from the original.');
+  return [el('p', { class: 'more' }, `${plural(compare.rows.length, 'value')} ${compare.rows.length === 1 ? 'differs' : 'differ'} from the original.${compare.rows.length > 500 ? ' Showing the first 500.' : ''}`),
+    table(['Field', 'Original', 'Now'], compare.rows.slice(0, 500).map(([p, a, b]) => el('tr', { class: 'changed' },
+      el('td', { class: 'name' }, p.split(' › ').pop(), el('span', { class: 'loc' }, p)), el('td', { class: 'was' }, a), el('td', {}, el('strong', {}, b)))))];
 }
 
 function changesView() {
@@ -259,18 +319,28 @@ function changesView() {
     el('td', { class: 'name' }, e.label, el('span', { class: 'loc' }, e.where)),
     el('td', { class: 'was' }, display(e.orig)), el('td', {}, el('strong', {}, display(e.get()))),
     el('td', { class: 'act' }, el('button', { class: 'undo', onclick: () => { revert(id); refresh(); } }, icon('undo'), 'Undo'))))));
+  if (platform.desktop && file.path) sheet.append(el('h2', { class: 'live-h' }, 'Compared with the original'),
+    ...[].concat(compare ? compareTable() : el('p', { class: 'more' }, 'The first save keeps the untouched file as a .bak. ',
+      el('button', { class: 'link', onclick: compareBak }, 'Compare with the .bak'))));
   return [band('Changes', [el('span', {}, plural(edits.size, 'change')), el('span', {}, unsaved ? 'Not saved yet' : 'Saved')], 'var(--red)'), sheet];
 }
 
 function startView() {
-  document.documentElement.style.setProperty('--sec', 'var(--ink)');
+  document.documentElement.style.setProperty('--sec', 'var(--bar)');
   const rows = [
     ['RPG Maker MV / MZ', '.rpgsave, .rmmzsave'], ['RPG Maker XP / VX / VX Ace', '.rxdata, .rvdata, .rvdata2'], ["Ren'Py", '.save, persistent'],
     ['Unity', '.dat, .data, .es3'], ['Unreal Engine', '.sav'], ['Naninovel', '.nson'], ['TyranoScript', '.sav'],
     ['Twine SugarCube', '.save'], ['QSP', '.sav'], ['Pokémon Gen 3 (GBA)', '.sav, .srm'], ['Any game: JSON', '.json'], ['Anything else', 'number search'],
   ];
+  // what's new, once per version; a first install has nothing to compare with
+  const seen = store.get('seen-version', null);
+  if (!seen) store.set('seen-version', NOTES.version);
+  const news = seen && seen !== NOTES.version ? el('aside', { class: 'tip news', role: 'status' }, el('b', {}, `New in ${NOTES.version}`),
+    el('div', { class: 'ask' }, el('ul', {}, NOTES.items.map(t => el('li', {}, t))),
+      el('button', { class: 'link', onclick: () => { store.set('seen-version', NOTES.version); renderPage(); } }, 'Got it'))) : null;
   return [
     el('header', { class: 'band' }, el('h1', {}, 'Open a save file'), el('div', { class: 'meta' }, 'Everything stays on this computer.')),
+    news ? el('div', { class: 'start-news' }, news) : null,
     el('div', { class: 'start' },
       el('section', { class: 'dropzone' }, el('h2', {}, 'Drop a save here'),
         el('p', {}, platform.desktop
@@ -278,7 +348,36 @@ function startView() {
           : 'Or open one from the game’s save folder. Saving downloads the edited copy; keep the original somewhere safe.'),
         el('button', { class: 'btn primary', onclick: async () => openFile(await platform.open()) }, icon('open'), 'Open a save')),
       el('section', { class: 'formats' }, table(['Game engine', 'Files'], rows.map(([a, b]) => el('tr', {}, el('td', { class: 'name' }, a), el('td', {}, b)))))),
+    platform.desktop ? startLists() : null,
   ];
+}
+// recent files and the saves found in the usual folders (Unity LocalLow, Unreal SaveGames, Saved Games, Steam Cloud…)
+function startLists() {
+  const wrap = el('div', { class: 'start-lists' });
+  const recent = store.get('recent', []);
+  const openBtn = (path, name) => el('button', { class: 'link', 'aria-label': `Open ${name}`, onclick: () => openPath(path) }, 'Open', icon('right'));
+  if (recent.length) wrap.append(el('h2', { class: 'live-h' }, 'Recent'), table(['File', 'Folder', 'Opened', ''], recent.map(r => el('tr', {},
+    el('td', { class: 'name' }, r.name), el('td', { class: 'live-sub path', title: r.path }, dirOf(r.path)), el('td', { class: 'type' }, ago(r.at)), el('td', { class: 'act' }, openBtn(r.path, r.name))))));
+  wrap.append(el('h2', { class: 'live-h' }, 'Saves on this computer'));
+  if (!found) {
+    wrap.append(el('p', { class: 'more' }, 'Looking in the usual save folders…'));
+    platform.findSaves().then(f => { found = f; if (view === 'start' || !doc) renderPage(); }, () => { found = []; });
+  } else if (!found.length) wrap.append(el('p', { class: 'more' }, 'No saves in the usual folders. Open one from the game’s own folder instead.'));
+  else {
+    const f = el('input', { type: 'search', class: 'live-input', placeholder: 'Filter by game or file', 'aria-label': 'Filter saves' });
+    const body = el('tbody');
+    const fill = () => {
+      const t = f.value.toLowerCase();
+      const list = found.filter(x => !t || x.game.toLowerCase().includes(t) || x.path.toLowerCase().includes(t));
+      body.replaceChildren(...list.slice(0, 100).map(x => { const n = x.path.split(/[\\/]/).pop(); return el('tr', {},
+        el('td', { class: 'name' }, x.game, el('span', { class: 'loc' }, n)), el('td', { class: 'live-sub path', title: x.path }, dirOf(x.path)),
+        el('td', { class: 'type' }, `${ago(x.modified * 1000)} · ${sizeText(x.size)}`), el('td', { class: 'act' }, openBtn(x.path, n))); }));
+    };
+    f.oninput = fill; fill();
+    wrap.append(el('div', { class: 'live-bar' }, f, el('span', { class: 'more' }, `${plural(found.length, 'save')} found. The newest come first.`)),
+      el('table', {}, thead(['Game', 'Folder', 'Changed', '']), body));
+  }
+  return wrap;
 }
 
 // ---- contents (left) and thumb tabs (right) ----
@@ -320,8 +419,9 @@ function renderStatus() {
   const c = $('stChanges');
   c.textContent = !doc ? '' : unsaved ? `${plural(edits.size, 'change')} not saved` : edits.size ? 'All changes saved' : '';
   c.classList.toggle('dirty', unsaved);
-  c.disabled = !edits.size;
-  c.onclick = () => { view = 'changes'; renderPage(); renderToc(); };
+  if (doc && !edits.size && platform.desktop && file.path) c.textContent = 'Compare with original';
+  c.disabled = !doc || (!edits.size && !(platform.desktop && file.path));
+  c.onclick = () => { compare = null; view = 'changes'; renderPage(); renderToc(); };
   $('save').disabled = !doc || !unsaved;
   $('saveAs').disabled = !doc;
   $('search').disabled = !doc;
@@ -333,7 +433,7 @@ function renderPage() {
   if (doc && q) view = 'search';
   else if (view === 'search') view = 'page';
   if (view !== 'search') $('hits').textContent = '';
-  page.replaceChildren(...(view === 'live' ? liveView() : view === 'start' || !doc ? startView() : view === 'search' ? searchView(q) : view === 'changes' ? changesView() : pageView()));
+  page.replaceChildren(...[].concat(view === 'live' ? liveView() : view === 'start' || !doc ? startView() : view === 'search' ? searchView(q) : view === 'changes' ? changesView() : pageView()).filter(Boolean));
 }
 function renderAll() { renderPage(); renderToc(); renderStatus(); }
 function refresh() { const top = $('page').scrollTop; renderAll(); $('page').scrollTop = top; }

@@ -1,6 +1,7 @@
 // Live game: pick a running program, find a value in its memory, change or lock it while it runs.
 const live = { procs: null, all: false, filter: '', pid: null, name: '', exe: '', bits: 64, kind: 'i32', mode: 'exact', value: '', value2: '', be: false, ci: true, mapped: false,
-  res: null, busy: false, busyText: '', prog: 0, err: '', timer: 0, verdict: {}, tags: null, near: null, entries: [], guide: false };
+  res: null, busy: false, busyText: '', prog: 0, err: '', timer: 0, verdict: {}, tags: null, near: null, entries: [], guide: false,
+  around: null, keys: [], keyCount: 0, compact: false };
 const LIVE_KINDS = [['i32', 'Whole number, 4 bytes (most games)'], ['any', 'Any number type'], ['f32', 'Decimal (float)'], ['f64', 'Decimal (double)'],
   ['i16', 'Whole number, 2 bytes'], ['u8', 'Whole number, 1 byte'], ['i64', 'Whole number, 8 bytes'], ['u32', 'Positive whole number, 4 bytes'],
   ['u16', 'Positive whole number, 2 bytes'], ['u64', 'Positive whole number, 8 bytes'], ['i8', 'Signed number, 1 byte'],
@@ -34,7 +35,105 @@ const renderLive = () => { if (view === 'live') { const t = $('page').scrollTop;
 // ---- saved entries, kept per game exe ----
 const entryKey = () => 'live-entries:' + (live.exe || live.name).toLowerCase();
 function loadEntries() { try { return JSON.parse(localStorage.getItem(entryKey()) || '[]'); } catch { return []; } }
-function saveEntries() { try { localStorage.setItem(entryKey(), JSON.stringify(live.entries.map(({ addr, value, note, unsure, ...e }) => e))); } catch { /* private mode: entries last this session */ } }
+function saveEntries() { try { localStorage.setItem(entryKey(), JSON.stringify(live.entries.map(({ addr, value, note, unsure, ...e }) => e))); } catch { /* private mode: entries last this session */ } setKeys(); }
+// Ctrl+Alt+1..9 lock / unlock saved values 1..9, even while the game has focus
+async function setKeys() {
+  const n = live.pid ? Math.min(live.entries.length, 9) : 0;
+  if (n === live.keyCount) return;
+  live.keyCount = n;
+  live.keys = await call('live_hotkeys', { count: n }).catch(() => []);
+}
+async function hotkey(n) {
+  const e = live.entries[n - 1];
+  if (!e?.addr || e.unsure) return message(e ? `${e.name} is not found yet, so Ctrl+Alt+${n} does nothing.` : '');
+  const on = !e.frozen;
+  try { await call('live_freeze', { addr: e.addr, kind: e.kind, on }); } catch (x) { return message(String(x)); }
+  Object.assign(e, { frozen: on, lockValue: on ? e.value : null });
+  saveEntries();
+  message(`${e.name} ${on ? `locked at ${e.value}` : 'unlocked'}.`);
+  renderLive();
+}
+window.__TAURI__?.event.listen('hotkey', ev => hotkey(ev.payload));
+const keyName = i => live.keys.includes(i + 1) ? `Ctrl+Alt+${i + 1}` : '';
+
+// ---- sharing saved values: a file per game, without addresses (they change every run) ----
+const exeName = () => (live.exe || live.name || 'game').split(/[\\/]/).pop();
+async function exportEntries() {
+  const text = JSON.stringify({ app: 'savedit', game: exeName(), entries: live.entries.map(({ addr, value, note, unsure, frozen, lockValue, ...e }) => e) }, null, 1);
+  try {
+    const name = `${exeName().replace(/\.exe$/i, '')} values.json`;
+    const path = await call('save_dialog', { current: name });
+    if (!path) return;
+    await window.__TAURI__.core.invoke('write_file', new TextEncoder().encode(text), { headers: { 'x-path': encodeURIComponent(path) } });
+    message(`Saved ${plural(live.entries.length, 'value')} to ${path.split(/[\\/]/).pop()}. Share it with anyone playing the same version.`);
+  } catch (e) { message(`Could not export: ${e}`); }
+}
+async function importEntries() {
+  try {
+    const f = await platform.open();
+    if (!f) return;
+    const data = JSON.parse(new TextDecoder().decode(f.bytes));
+    if (data?.app !== 'savedit' || !Array.isArray(data.entries)) throw Error('this is not a Save Editor values file');
+    const same = (a, b) => a.name === b.name && a.kind === b.kind;
+    const add = data.entries.filter(x => typeof x?.kind === 'string' && typeof x?.name === 'string' && !live.entries.some(e => same(e, x))).map(x => ({ ...x, frozen: false }));
+    live.entries.push(...add);
+    saveEntries();
+    message(`Imported ${plural(add.length, 'value')}${data.game && data.game.toLowerCase() !== exeName().toLowerCase() ? ` made for ${data.game}` : ''}.`);
+    await resolveEntries();
+  } catch (e) { message(`Could not import: ${e.message || e}`); }
+}
+
+// ---- memory around a value: neighbours are often related (lives next to health, ammo next to clips) ----
+const AROUND_KINDS = [['i32', '4-byte'], ['f32', 'Float'], ['i16', '2-byte'], ['u8', '1-byte'], ['i64', '8-byte'], ['f64', 'Double']];
+const SIZE = { i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, f32: 4, i64: 8, u64: 8, f64: 8 };
+function lookAround(addr, kind, name) {
+  const k = SIZE[base(kind)] && !scaleOf(kind) ? base(kind) : 'i32';
+  live.around = { addr, kind: k, name, values: {}, locked: {} };
+  renderLive();
+  aroundTick().then(() => q('#liveAround')?.scrollIntoView({ block: 'start' }));
+}
+function aroundAddrs() {
+  const a = live.around, step = SIZE[a.kind], at = BigInt('0x' + a.addr), n = Math.max(8, Math.round(64 / step));
+  return Array.from({ length: 2 * n + 1 }, (_, i) => { const off = (i - n) * step; return { off, addr: (at + BigInt(off)).toString(16).toUpperCase() }; });
+}
+async function aroundTick() {
+  const a = live.around;
+  if (!a) return;
+  const rows = aroundAddrs(), vals = await call('live_values', { items: rows.map(r => [r.addr, a.kind]) }).catch(() => []);
+  rows.forEach((r, i) => { a.values[r.addr] = vals[i] ?? '?'; fill(`input[data-around="${r.addr}"]`, a.values[r.addr]); });
+}
+function aroundView() {
+  const a = live.around;
+  const kind = el('select', { class: 'live-select', 'aria-label': 'Read the values as', onchange: () => { a.kind = kind.value; a.values = {}; renderLive(); aroundTick(); } }, opt(AROUND_KINDS, a.kind));
+  // a lock is per address and type: unlock before reading as another type
+  if (Object.values(a.locked).some(Boolean)) kind.disabled = true;
+  const hex = n => (n < 0 ? '−' : '+') + Math.abs(n).toString(16).toUpperCase().padStart(2, '0');
+  return [el('h2', { class: 'live-h', id: 'liveAround' }, `Around ${a.name}`),
+    el('div', { class: 'live-bar' }, el('span', { class: 'more' }, 'Values stored next to it. Change one in the game to see which it is. Read them as'), kind,
+      el('button', { class: 'btn dark', onclick: async () => { for (const [ad, on] of Object.entries(a.locked)) if (on) await call('live_freeze', { addr: ad, kind: a.kind, on: false }).catch(() => {}); live.around = null; renderLive(); } }, icon('x'), 'Close')),
+    table(['Offset', 'Value', 'Lock', ''], aroundAddrs().map(r => el('tr', { class: r.off === 0 ? 'here' : null },
+      el('td', { class: 'name mono' }, r.off === 0 ? `${a.name}` : hex(r.off), el('span', { class: 'loc' }, r.addr)),
+      el('td', {}, valueBox(r.addr, a.kind, a.values[r.addr] ?? '', 'data-around')),
+      el('td', {}, lockBox(r.addr, a.kind, !!a.locked[r.addr], on => { a.locked[r.addr] = on; })),
+      el('td', { class: 'act' }, r.off === 0 ? null : el('button', { class: 'link', onclick: () => addEntry({ addr: r.addr, kind: a.kind, value: a.values[r.addr], label: `${a.name} ${hex(r.off)}` }) }, 'Save')))))];
+}
+
+// ---- small always-on-top window with the saved values ----
+async function setCompact(on) {
+  try { await call('live_compact', { on }); } catch (e) { return message(String(e)); }
+  live.compact = on;
+  document.body.classList.toggle('compact', on);
+  renderLive();
+}
+function compactView() {
+  const sheet = el('div', { class: 'sheet compact-sheet' });
+  if (!live.entries.length) sheet.append(el('p', { class: 'more' }, 'No saved values yet. Go back to the full window and Save some.'));
+  for (const [i, e] of live.entries.entries()) sheet.append(el('div', { class: 'mini' },
+    el('div', { class: 'mini-name' }, e.name, keyName(i) ? el('span', { class: 'live-sub' }, keyName(i)) : null),
+    e.addr && !e.unsure ? valueBox(e.addr, e.kind, e.value ?? '', 'data-entry', v => { if (e.frozen) { e.lockValue = v; saveEntries(); } }) : el('span', { class: 'live-sub' }, e.unsure ? 'Not sure: check in the full window' : 'Not found'),
+    e.addr && !e.unsure ? lockBox(e.addr, e.kind, e.frozen, on => { e.frozen = on; e.lockValue = on ? e.value : null; saveEntries(); }) : el('span')));
+  return [el('header', { class: 'band mini-band' }, el('h1', {}, live.name), el('button', { class: 'link light', onclick: () => setCompact(false) }, 'Full window')), sheet];
+}
 // how to find a value again next run: its module, else pointer paths, else the bytes around it
 async function whereIs(h) {
   const loc = await call('live_locate', { addr: h.addr }).catch(() => null);
@@ -98,6 +197,7 @@ async function attach(p) {
   try { info = await call('live_attach', { pid: p.pid }); } catch (e) { live.err = String(e); return renderLive(); }
   Object.assign(live, { pid: p.pid, name: p.title || p.name, exe: info.exe || p.name, bits: info.bits, res: null, err: '', near: null, tags: null, verdict: {} });
   live.entries = loadEntries();
+  live.keyCount = -1; setKeys();
   renderLive();
   q('#liveValue')?.focus();
   clearInterval(live.timer);
@@ -106,8 +206,10 @@ async function attach(p) {
 }
 async function detach() {
   clearInterval(live.timer);
+  if (live.compact) await setCompact(false);
   await call('live_detach');
-  Object.assign(live, { pid: null, res: null, err: '', near: null, tags: null, verdict: {}, entries: [], refind: null });
+  Object.assign(live, { pid: null, res: null, err: '', near: null, tags: null, verdict: {}, entries: [], refind: null, around: null });
+  setKeys();
   loadProcs();
 }
 async function scan(first) {
@@ -233,6 +335,7 @@ async function liveTick() {
   let changed = false;
   if (ok.length) (await call('live_values', { items: ok.map(e => [e.addr, e.kind]) })).forEach((v, i) => { ok[i].value = v; if (v !== '?' && !ok[i].unsure && ok[i].last !== v) { ok[i].last = v; changed = true; } fill(`input[data-entry="${ok[i].addr}"]`, v); });
   if (changed) saveEntries(); // remembered for Find again
+  if (live.around) await aroundTick();
 }
 
 function valueBox(addr, kind, value, attr, after) {
@@ -289,6 +392,7 @@ function liveView() {
       admin ? el('button', { class: 'btn dark', onclick: () => call('live_elevate').catch(e => { live.err = String(e); renderLive(); }) }, 'Restart as administrator') : null));
   }
   if (!live.pid) return pickerView(sheet);
+  if (live.compact) return compactView();
 
   const r = live.res, text = textKind(live.kind);
   if (live.guide && r) {
@@ -360,11 +464,18 @@ function liveView() {
       return el('tr', {}, el('td', { class: 'name mono' }, h.label ? el('div', {}, el('div', {}, h.label), el('div', { class: 'live-sub' }, h.addr)) : h.addr), any ? el('td', { class: 'live-sub' }, `${SHORT[base(h.kind)]} ${scaleOf(h.kind)}`.trim()) : null,
         el('td', {}, valueBox(h.addr, h.kind, h.value, 'data-addr')), el('td', {}, lockBox(h.addr, h.kind, h.frozen)),
         el('td', { class: 'act' }, live.refind ? el('button', { class: 'link', onclick: () => addEntry(h) }, `Use for ${live.refind.name}`)
-          : el('button', { class: 'link', disabled: saved, onclick: () => addEntry(h) }, saved ? 'Saved' : 'Save')), el('td', {}, test));
+          : el('button', { class: 'link', disabled: saved, onclick: () => addEntry(h) }, saved ? 'Saved' : 'Save'),
+          r.count <= 5 ? el('button', { class: 'link', title: 'Show the values stored next to it', onclick: () => lookAround(h.addr, h.kind, h.label || h.addr) }, 'Around') : null), el('td', {}, test));
     })));
   }
   if (r && !r.snapshot && r.count > r.hits.length) sheet.append(el('p', { class: 'more' }, `Showing ${r.hits.length} of ${r.count.toLocaleString()}${r.capped ? '+' : ''}. Narrow it down with Next scan.`));
-  if (live.entries.length) sheet.append(el('h2', { class: 'live-h' }, 'Saved values'), table(['Name', 'Type', 'Where', 'Value', 'Lock', ''], live.entries.map((e, i) => {
+  if (live.around) sheet.append(...aroundView());
+  sheet.append(el('div', { class: 'live-bar live-saved' }, el('h2', { class: 'live-h' }, 'Saved values'),
+    live.entries.length ? el('button', { class: 'btn dark', title: 'A small window that stays over the game', onclick: () => setCompact(true) }, icon('copy'), 'Small window') : null,
+    live.entries.length ? el('button', { class: 'btn dark', onclick: exportEntries }, icon('download'), 'Export') : null,
+    el('button', { class: 'btn dark', onclick: importEntries }, icon('open'), 'Import')));
+  if (!live.entries.length) sheet.append(el('p', { class: 'more' }, 'Save a value to find it again next time, lock it with Ctrl+Alt+1 to 9 while you play, or import a values file someone shared.'));
+  if (live.entries.length) sheet.append(table(['Name', 'Type', 'Where', 'Value', 'Lock', ''], live.entries.map((e, i) => {
     const name = el('input', { type: 'text', value: e.name, 'aria-label': 'Name', spellcheck: 'false', onchange: () => { e.name = name.value; saveEntries(); } });
     return el('tr', {}, el('td', {}, el('div', { class: 'val' }, name)), el('td', { class: 'live-sub' }, `${SHORT[base(e.kind)]} ${scaleOf(e.kind)}`.trim()),
       el('td', { class: 'live-sub mono', title: e.module ? 'Same place every run' : e.paths?.length ? `Found through ${plural(e.paths.length, 'pointer path')} from the game’s code` : 'Found again by the bytes around it' },
@@ -373,8 +484,10 @@ function liveView() {
           : e.note ? el('div', { class: 'ask' }, el('span', {}, e.note), el('button', { class: 'link', onclick: () => findAgain(e) }, 'Find again')) : 'Finding…'),
       el('td', {}, e.addr ? valueBox(e.addr, e.kind, e.value ?? '', 'data-entry', v => { if (e.frozen) { e.lockValue = v; saveEntries(); } }) : null,
         e.unsure ? el('p', { class: 'live-note', role: 'note' }, 'Not sure this is it. Does the game show this number? ', el('button', { class: 'link', onclick: () => confirmEntry(e) }, 'Yes, it’s right'), ' or Find again.') : null),
-      el('td', {}, e.addr ? lockBox(e.addr, e.kind, e.frozen, on => { e.frozen = on; e.lockValue = on ? q(`input[data-entry="${e.addr}"]`)?.value : null; saveEntries(); }) : null),
+      el('td', {}, e.addr ? el('div', { class: 'ask' }, lockBox(e.addr, e.kind, e.frozen, on => { e.frozen = on; e.lockValue = on ? q(`input[data-entry="${e.addr}"]`)?.value : null; saveEntries(); }),
+        keyName(i) ? el('span', { class: 'live-sub', title: 'Locks or unlocks it while you play' }, keyName(i)) : null) : null),
       el('td', { class: 'act' }, e.addr ? el('button', { class: 'link', title: 'Shows the wrong number? Look for it again; the paths that still work are kept.', onclick: () => findAgain(e) }, 'Find again') : null,
+        e.addr ? el('button', { class: 'link', title: 'Show the values stored next to it', onclick: () => lookAround(e.addr, e.kind, e.name) }, 'Around') : null,
         el('button', { class: 'link', 'aria-label': `Remove ${e.name}`, onclick: async () => { if (e.addr && e.frozen) await call('live_freeze', { addr: e.addr, kind: e.kind, on: false }).catch(() => {}); live.entries.splice(i, 1); saveEntries(); renderLive(); } }, icon('x'))));
   })));
   const meta = [el('span', {}, `Process ${live.pid}${live.bits === 32 ? ' · 32-bit' : ''}`), r ? el('span', {}, `${r.count.toLocaleString()}${r.capped ? '+' : ''} ${r.snapshot ? 'possible places' : r.count === 1 ? 'match' : 'matches'}`) : null,
