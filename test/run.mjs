@@ -173,5 +173,24 @@ const raw = FORMATS.find(f => f.id === 'raw').open(new Uint8Array([0, 0xdc, 5, 0
 const hits = raw.search('1500'); assert.ok(hits.length >= 1); hits[0][1].v.v = 1600;
 assert.deepEqual([...await raw.save()].slice(1, 3), [0x40, 6]);
 
+// guided find, pins' paths and shared names
+vm.runInContext(fs.readFileSync(path.join(here, '..', 'app', 'js', 'save-tools.js'), 'utf8'), ctx, { filename: 'save-tools.js' });
+{
+  const [find, at, parse] = [g('guideFind'), g('fieldAt'), g('parseNames')];
+  const d = o => ({ root: o });
+  const a = d({ gold: 1500, hp: 10, time: 5, p: { 'a › b': 150000, same: 7 } }), b = d({ gold: 1200, hp: 10, time: 9, p: { 'a › b': 120000, same: 7 } });
+  const at2 = r => JSON.stringify([r.how, r.rows.map(x => x.where)]);
+  assert.equal(at2(find(a, b, '1500', '1200')), '["exact",["gold"]]');
+  assert.equal(at2(find(a, b, '15', '12')), '["alike",["gold","p › a › b"]]'); // kept ×100
+  assert.equal(at2(find(a, b, '', '')), '["all",["gold","time","p › a › b"]]');
+  assert.equal(at2(find(a, a, '1', '2')), '["none",[]]');
+  assert.equal(at(b.root, 'p › a › b').k, 'a › b');
+  assert.equal(at(b.root, 'p › gone'), null);
+  const R = FORMATS.find(f => f.id === 'raw'), o = R.open(new Uint8Array([0, 0xdc, 5, 0, 0, 9, 0xb0, 4, 0, 0]), 'x'), n = R.open(new Uint8Array([0, 0xb0, 4, 0, 0, 9, 0xb0, 4, 0, 0]), 'x');
+  const hit = find(o, n, '1500', '1200').rows; assert.ok(hit.length && hit.every(x => x.where.startsWith('0x000001')));
+  assert.equal(JSON.stringify(parse('{"savedit":"names","names":{"p_g":"Gold","x":5},"pins":["p_g",3]}')), '{"game":"","names":{"p_g":"Gold"},"pins":["p_g"]}');
+  assert.throws(() => parse('{"savedit":1}'));
+}
+
 console.log(results.join('\n'));
 console.log('node checks: all ok');

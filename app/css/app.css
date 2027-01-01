@@ -188,6 +188,15 @@ td.act .link + .link { margin-left: 14px; }
 .undo { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--control); border-radius: 999px; background: none; color: var(--text); height: 26px; padding: 0 10px; font: 500 12px var(--font); cursor: pointer; }
 .undo:hover { background: var(--raised); }
 .undo .i { width: 13px; height: 13px; }
+.pin { border: 0; background: none; padding: 5px; margin-left: 8px; border-radius: 4px; color: var(--faint); cursor: pointer; vertical-align: middle; line-height: 0; }
+.pin .i { width: 15px; height: 15px; }
+.pin:hover { color: var(--text); background: var(--raised); }
+.pin[aria-pressed=true] { color: var(--accent); }
+.pin[aria-pressed=true] .i { fill: currentColor; }
+.pinned { margin-bottom: 28px; }
+.pinned th:first-child { width: 40px; }
+.sheet .empty .more { margin: 10px 0 14px; }
+tr.sub td { border-top-color: transparent; } tr.sub td.name { padding-left: 28px; font-weight: 400; }
 .pager { margin-top: 16px; }
 .empty { padding: 28px 0; max-width: 620px; }
 .empty h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }

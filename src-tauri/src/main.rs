@@ -51,6 +51,20 @@ fn file_versions(app: AppHandle, path: String) -> Vec<(String, u64, u64)> {
     history_dir(&app, Path::new(&path)).map(|d| versions(&d)).unwrap_or_default()
 }
 
+/// Our last written copy, when the file on disk went back to a version we had replaced
+/// (Steam Cloud, or the game saving its old state).
+#[tauri::command]
+fn file_reverted(app: AppHandle, path: String) -> Option<String> {
+    let dir = history_dir(&app, Path::new(&path))?;
+    went_back(&dir, &std::fs::read(&path).ok()?)
+}
+const MINE: &str = "mine.bin"; // no "-" in the name, so versions() leaves it out
+fn went_back(dir: &Path, now: &[u8]) -> Option<String> {
+    let mine = dir.join(MINE);
+    if std::fs::read(&mine).ok()? == now { return None; }
+    versions(dir).iter().any(|(p, _, size)| *size == now.len() as u64 && std::fs::read(p).is_ok_and(|b| b == now)).then(|| mine.display().to_string())
+}
+
 /// Saves atomically. The first save keeps the untouched original next to it as `<name>.bak`;
 /// every save also keeps the version it replaces in app data (the last 20).
 #[tauri::command]
@@ -63,13 +77,15 @@ fn write_file(app: AppHandle, request: Request<'_>) -> Result<Option<String>, St
     if path.exists() && !bak.exists() {
         std::fs::copy(&path, &bak).map_err(|e| format!("Could not create the backup {}: {e}", bak.display()))?;
     }
-    if path.exists() { keep_version(&app, &path, &name); }
+    let replaced = path.exists();
+    if replaced { keep_version(&app, &path, &name); }
     let tmp = path.with_file_name(format!("{name}.savedit-tmp"));
     std::fs::write(&tmp, bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Could not replace {}: {e}. Is the game still running?", path.display())
     })?;
+    if let Some(d) = history_dir(&app, &path).filter(|_| replaced) { let _ = std::fs::write(d.join(MINE), bytes); }
     Ok(bak.exists().then(|| bak.display().to_string()))
 }
 
@@ -119,7 +135,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            read_file, file_mtime, file_versions, write_file, open_dialog, save_dialog, startup_file, saves::find_saves, hotkeys::live_hotkeys, hotkeys::live_compact,
+            read_file, file_mtime, file_versions, file_reverted, write_file, open_dialog, save_dialog, startup_file, saves::find_saves, saves::save_info, hotkeys::live_hotkeys, hotkeys::live_compact,
             content::update_check, content::update_apply, content::shell_update,
             live::live_processes, live::live_attach, live::live_detach, live::live_scan, live::live_read, live::live_write, live::live_freeze, live::live_range, live::live_keep, live::live_pid, live::live_progress, live::live_cancel, live::live_elevate, live::live_values, live::live_by_name, live::live_locate, live::live_signature, live::live_resolve, live::live_paths, live::live_paths_still
         ])
@@ -146,5 +162,16 @@ mod history_tests {
         let v = super::versions(&d);
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(v.iter().map(|x| x.1).collect::<Vec<_>>(), [300, 200, 100]);
+    }
+    #[test]
+    fn notices_an_old_version_coming_back() {
+        let d = std::env::temp_dir().join(format!("savedit-r-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("100-a.sav"), b"old").unwrap();
+        std::fs::write(d.join(super::MINE), b"new").unwrap();
+        let r = [b"old", b"new", b"xyz"].map(|b| super::went_back(&d, b).is_some());
+        let n = super::versions(&d).len();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!((r, n), ([true, false, false], 1)); // put back, ours, the game's own newer save
     }
 }

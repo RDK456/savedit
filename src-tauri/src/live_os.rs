@@ -75,6 +75,16 @@ mod imp {
     }
 
     /// The exe's first large icon as a 32-bit BMP file (browsers show it via a data: URL).
+    /// Where Steam is installed, as Steam itself wrote it down.
+    pub fn steam_path() -> Option<String> {
+        use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let mut buf = [0u16; 1024];
+        let mut n = std::mem::size_of_val(&buf) as u32;
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w("Software\\Valve\\Steam").as_ptr(), w("SteamPath").as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut n) };
+        (r == 0 && n > 2).then(|| String::from_utf16_lossy(&buf[..n as usize / 2 - 1]).replace('/', "\\"))
+    }
+
     pub fn icon_bmp(path: &str) -> Option<Vec<u8>> {
         unsafe {
             let mut icon: HICON = std::ptr::null_mut();
@@ -227,6 +237,7 @@ mod imp {
     pub fn processes() -> Vec<ProcRow> { vec![] }
     pub fn windows() -> std::collections::HashMap<u32, String> { Default::default() }
     pub fn exe_path(_: u32) -> Option<String> { None }
+    pub fn steam_path() -> Option<String> { None }
     pub fn icon_bmp(_: &str) -> Option<Vec<u8>> { None }
     pub fn modules(_: u32) -> Vec<Module> { vec![] }
     pub fn open(_: u32) -> Option<Proc> { None }

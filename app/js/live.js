@@ -1,7 +1,7 @@
 // Live game: pick a running program, find a value in its memory, change or lock it while it runs.
 const live = { procs: null, all: false, filter: '', pid: null, name: '', exe: '', bits: 64, kind: 'i32', mode: 'exact', value: '', value2: '', be: false, ci: true, mapped: false,
   res: null, busy: false, busyText: '', prog: 0, err: '', timer: 0, verdict: {}, tags: null, near: null, entries: [], guide: false,
-  around: null, keys: [], keyCount: 0, compact: false, presets: [], pick: new Set(), epick: new Set(), undo: [] };
+  around: null, keys: [], keyCount: 0, compact: false, presets: [], helper: false, skipped: new Set(), pick: new Set(), epick: new Set(), undo: [] };
 const LIVE_KINDS = [['i32', 'Whole number, 4 bytes (most games)'], ['any', 'Any number type'], ['f32', 'Decimal (float)'], ['f64', 'Decimal (double)'],
   ['i16', 'Whole number, 2 bytes'], ['u8', 'Whole number, 1 byte'], ['i64', 'Whole number, 8 bytes'], ['u32', 'Positive whole number, 4 bytes'],
   ['u16', 'Positive whole number, 2 bytes'], ['u64', 'Positive whole number, 8 bytes'], ['i8', 'Signed number, 1 byte'],
@@ -255,6 +255,31 @@ async function addEntry(h) {
     : w.module || w.paths?.length ? (e ? `Found ${e.name} again. If it is lost after the next restart too, Find again once more: each time keeps only the paths that still work.` : 'Saved. It will be found again next time you pick this game.')
       : 'Saved for now. No stable path to it was found, so next time it may need Find again.');
   renderLive();
+  if (e && live.helper) nextLost();
+}
+// after a restart: walk through the saved values that were not found, one at a time
+const lostEntries = () => live.entries.filter(e => (e.unsure || (!e.addr && e.note)) && !live.skipped.has(e));
+function nextLost() {
+  const e = lostEntries()[0];
+  if (e) return findAgain(e);
+  const left = live.skipped.size;
+  Object.assign(live, { helper: false, skipped: new Set() });
+  newScan();
+  message(left ? `Done. ${plural(left, 'value')} skipped; Find again is next to ${left === 1 ? 'it' : 'each'}.` : 'All your saved values are found again.');
+}
+function lostPanel() {
+  const e = live.refind, lost = lostEntries(), r = live.res;
+  const stop = () => { Object.assign(live, { helper: false, skipped: new Set() }); newScan(); };
+  if (!e) return lost.length && !r && !live.busy ? el('div', { class: 'tip ask-panel' }, el('b', {}, 'Lost'), el('div', { class: 'ask' },
+    el('p', {}, `${plural(lost.length, 'saved value')} could not be found for sure since the game restarted: ${lost.slice(0, 5).map(x => x.name).join(', ')}${lost.length > 5 ? '…' : ''}.`),
+    el('button', { class: 'btn primary', onclick: () => { live.helper = true; nextLost(); } }, icon('search'), lost.length === 1 ? 'Help me find it' : 'Find them one by one'))) : null;
+  const text = !r ? `Look at ${e.name} in the game, type the number it shows now, then press First scan.`
+    : !r.count ? 'Nothing matched. Press New scan, check the number, or pick Any number type.'
+      : r.snapshot || r.count > 5 ? `${r.count.toLocaleString()}${r.capped ? '+' : ''} places hold it. Change ${e.name} in the game, type the new number, then press Next scan.`
+        : `${plural(r.count, 'match')} left. Press Use for ${e.name} on the right one; if unsure, change it in the game once more and scan again.`.replace('matchs', 'matches');
+  return el('div', { class: 'tip ask-panel', role: 'status' }, el('b', {}, live.helper ? `${lost.length} to go` : 'Find again'), el('div', { class: 'ask' }, el('p', {}, text),
+    el('div', { class: 'ask-btns' }, live.helper && lost.length > 1 ? el('button', { class: 'btn dark', disabled: live.busy, onclick: () => { live.skipped.add(e); nextLost(); } }, `Skip ${e.name}`) : null,
+      el('button', { class: 'btn dark', disabled: live.busy, onclick: stop }, icon('x'), 'Stop'))));
 }
 // a saved value that could not be relocated: scan for its last known value, the user picks the match
 function findAgain(e) {
@@ -319,7 +344,7 @@ async function detach() {
   clearInterval(live.timer);
   if (live.compact) await setCompact(false);
   await call('live_detach');
-  Object.assign(live, { trail: [], pid: null, res: null, err: '', near: null, tags: null, verdict: {}, entries: [], refind: null, around: null });
+  Object.assign(live, { trail: [], pid: null, res: null, err: '', near: null, tags: null, verdict: {}, entries: [], refind: null, helper: false, skipped: new Set(), around: null });
   setKeys();
   loadProcs();
 }
@@ -616,7 +641,9 @@ function liveView() {
           el('button', { class: 'btn primary', disabled: live.busy, onclick: () => guideStep('changed') }, icon('refresh'), 'It changed'),
           el('button', { class: 'btn dark', disabled: live.busy, onclick: () => guideStep('unchanged') }, icon('check'), 'It stayed the same')) : null)));
   }
-  if (!(live.guide && r)) sheet.prepend(tip(!r && live.mode === 'name' ? 'Type what the game might call the value (coins, gold, stars, money) and, if you can see it, its number now. Works best in games made with Lua, JavaScript or Python, or with many named settings.'
+  const lost = lostPanel();
+  if (lost) sheet.append(lost);
+  else if (!(live.guide && r)) sheet.prepend(tip(!r && live.mode === 'name' ? 'Type what the game might call the value (coins, gold, stars, money) and, if you can see it, its number now. Works best in games made with Lua, JavaScript or Python, or with many named settings.'
     : !r ? 'Type a number you can see in the game, like your gold, and press First scan. No number on screen (a health bar)? Pick Unknown starting value.'
     : r.snapshot ? `Saved ${r.count.toLocaleString()} possible places. Make the value change in the game, then pick Decreased, Increased or Changed and press Next scan.`
       : r.count === 1 && live.verdict[r.hits[0]?.addr]?.score <= 0 ? 'This is only a copy the game shows: it puts the number back. Press Look for the hidden source to search every other way the game may store it.'
@@ -646,7 +673,7 @@ function liveView() {
   ];
   sheet.append(el('div', { class: 'live-bar' }, mode, value, value2, kind,
     el('button', { class: 'btn primary', disabled: live.busy, onclick: go }, icon('search'), r ? 'Next scan' : 'First scan'),
-    r ? el('button', { class: 'btn ghost', disabled: live.busy || !!live.tags, onclick: newScan }, icon('refresh'), 'New scan') : null,
+    r ? el('button', { class: 'btn ghost', disabled: live.busy || !!live.tags, onclick: () => live.refind ? findAgain(live.refind) : newScan() }, icon('refresh'), 'New scan') : null,
     el('button', { id: 'liveUndo', class: 'btn ghost', hidden: !live.undo.length, title: 'Put back the values from before your last change (Ctrl+Z)', onclick: liveUndo }, icon('undo'), 'Undo change'),
     menu('More ways', helpers)));
   if (!r) sheet.append(el('details', { class: 'live-more' }, el('summary', {}, 'Options'), el('div', { class: 'live-bar live-opts' },

@@ -45,13 +45,14 @@ function applyTheme() {
 $('stTheme').onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % 3]; try { localStorage.setItem('theme', theme); } catch {} applyTheme(); };
 applyTheme();
 
-function banner(msg) { $('bannerText').textContent = msg; $('banner').hidden = !msg; }
+let onDismiss = null; // what closing the current banner means, if anything
+function banner(msg) { onDismiss = null; $('bannerText').textContent = msg; $('banner').hidden = !msg; }
 function message(msg) { $('stMsg').textContent = msg || ''; }
-$('bannerClose').onclick = () => banner('');
+$('bannerClose').onclick = () => { onDismiss?.(); banner(''); };
 
 // ---- opening ----
 for (const f of FORMATS) $('fmt').append(el('option', { value: f.id }, f.label));
-const ctx = { ask: async msg => prompt(msg) };
+const ctx = { last: null, ask: async msg => (ctx.last = prompt(msg)) };
 
 // recently opened saves (desktop: real paths), newest first
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
@@ -70,11 +71,13 @@ const dirOf = p => p.replace(/[\\/][^\\/]*$/, '');
 async function openFile(f, err) {
   if (err || !f) { if (err) banner(`Could not open the file: ${err.message || err}`); return; }
   if (unsaved && !confirm('You have unsaved changes. Open another file and lose them?')) return;
+  hunt = null; ctx.last = null;
+  if (f.path && platform.saveInfo) f.game = (await platform.saveInfo(f.path).catch(() => null))?.game;
   file = f; $('fmt').value = '';
   remember(f);
-  if (steamCloud(f.path)) setTimeout(() => banner('This save is in Steam Cloud’s folder: Steam may put the old one back. In Steam, open the game’s Properties › General and turn off Steam Cloud before you save.'));
   if (f.path && platform.mtime) platform.mtime(f.path).then(m => { if (file === f) f.mtime = m; });
   await parseFile('');
+  if (f.path && doc && !await checkReverted() && file === f && steamCloud(f.path)) banner('This save is in Steam Cloud’s folder: Steam may put the old one back. In Steam, open the game’s Properties › General and turn off Steam Cloud before you save.');
 }
 
 async function parseFile(forced) {
@@ -97,17 +100,23 @@ async function parseFile(forced) {
 async function save(asCopy) {
   if (!doc) return;
   try {
-    const out = await doc.save();
+    const out = await doc.save(), bytes = out instanceof Uint8Array ? out : new Uint8Array(out);
+    await checkOpens(bytes);
     if (asCopy) {
       const r = await platform.saveAs(file, out);
       if (!r) return;
       if (r.path) Object.assign(file, { path: r.path, name: r.name });
       message(r.message);
-    } else message(await platform.save(file, out));
-    file.bytes = out instanceof Uint8Array ? out : new Uint8Array(out);
+    } else {
+      const said = await platform.save(file, out);
+      if (file.path) await checkWritten(file.path, bytes, file.bytes);
+      message(said);
+    }
+    file.bytes = bytes; versions = null;
     if (file.path && platform.mtime) file.mtime = await platform.mtime(file.path); // our own write is not the game's
     unsaved = false; banner('');
     renderStatus();
+    if (!asCopy && file.path) warnRunning();
   } catch (e) { banner(`Save failed: ${e.message || e}. The original file was not changed.`); }
 }
 
@@ -118,6 +127,7 @@ async function watchTick() {
   const m = await platform.mtime(file.path).catch(() => null);
   if (m == null || m === file.mtime) return;
   file.mtime = m;
+  if (!unsaved && await checkReverted()) { const say = [...$('bannerText').childNodes], keep = onDismiss; await reloadFile(); $('bannerText').replaceChildren(...say); $('banner').hidden = false; onDismiss = keep; return; }
   if (edits.size || unsaved) return bannerWith('The game changed this save on disk; your changes here are on the old version.', 'Reload it and drop my changes', reloadFile);
   reloadFile();
 }
@@ -128,7 +138,8 @@ async function reloadFile() {
   let node = doc?.root; const c = []; // back to the same group, if it is still there
   for (const l of labels) { const k = node && kidsOf(node).find(([x]) => x === l); if (!k) break; node = k[1][k[2]]; c.push({ label: l, node }); }
   chain = c;
-  if (doc && was === 'changes') view = 'changes';
+  if (doc && ['changes', 'live', 'start'].includes(was)) view = was;
+  if (doc && was === 'guide' && hunt) guideLoaded();
   renderAll();
   message('The game saved this file again, so it was reloaded.');
 }
@@ -161,9 +172,6 @@ function parseValue(cur, t, s) {
   return s;
 }
 
-// your own names for cryptic fields (p_g -> Gold), per save file name
-const namesKey = () => 'names:' + (file?.name || '').toLowerCase();
-const names = () => store.get(namesKey(), {});
 function nameCell(label, where, loc) {
   const alias = names()[where];
   const cell = el('td', { class: 'name' });
@@ -172,7 +180,7 @@ function nameCell(label, where, loc) {
   const edit = () => {
     const input = el('input', { type: 'text', value: alias || '', placeholder: label, 'aria-label': `Your name for ${label}`, spellcheck: 'false' });
     const done = keep => {
-      if (keep) { const n = names(); const v = input.value.trim(); if (v && v !== label) n[where] = v; else delete n[where]; store.set(namesKey(), n); refresh(); }
+      if (keep) { const n = names(); const v = input.value.trim(); if (v && v !== label) n[where] = v; else delete n[where]; setNames(n); refresh(); }
       else show();
     };
     input.onkeydown = e => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
@@ -200,7 +208,7 @@ function fieldRow(label, holder, key, where, loc) {
   const sync = () => {
     const e = edits.get(id);
     tr.classList.toggle('changed', !!e);
-    act.replaceChildren(e ? el('button', { class: 'undo', title: `Change back to ${display(e.orig)}`, onclick: () => { revert(id); refresh(); } }, icon('undo'), 'Undo') : '');
+    act.replaceChildren(e ? el('button', { class: 'undo', title: `Change back to ${display(e.orig)}`, onclick: () => { revert(id); refresh(); } }, icon('undo'), 'Undo') : '', t === 'ro' || doc.search && /^0x/.test(where) ? '' : pinButton(where, label));
   };
   const commit = nv => {
     const e = edits.get(id), orig = e ? e.orig : get();
@@ -245,7 +253,6 @@ function fieldRow(label, holder, key, where, loc) {
   sync();
   return tr;
 }
-const display = v => typeof v === 'boolean' ? (v ? 'on' : 'off') : v === '' ? '(empty)' : String(v);
 function revert(id) { const e = edits.get(id); if (!e) return; e.set(e.orig); edits.delete(id); unsaved = edits.size > 0 || unsaved; }
 
 // ---- pages ----
@@ -306,10 +313,12 @@ function editSync(bar = $('page').querySelector('.edit-bulk')) {
 function pageView() {
   const node = chain.length ? chain[chain.length - 1].node : doc.root;
   const title = chain.length ? chain[chain.length - 1].label : file.name;
-  const kids = kidsOf(node);
+  const pinned = chain.length ? [] : pins().map(w => ({ where: w, ...fieldAt(doc.root, w) })).filter(p => p.h);
+  const kids = kidsOf(node).filter(([l]) => !pinned.some(p => p.where === String(l)));
   const sheet = el('div', { class: 'sheet' });
   if (!chain.length && doc.note) sheet.append(tip(doc.note));
   if (!chain.length && !doc.note) sheet.append(tip('Search for a number you can see in the game, like your gold. Change it, save, then reload the save in the game.'));
+  if (pinned.length) sheet.append(el('h2', { class: 'live-h' }, 'Pinned'), el('div', { class: 'pinned' }, table(['', 'Field', 'Value', 'Type', ''], pinned.map(p => fieldRow(p.label, p.h, p.k, p.where, p.where === String(p.label) ? null : p.where)))));
   const tbody = el('tbody');
   let shown = 0;
   const more = el('div', { class: 'pager' });
@@ -329,7 +338,9 @@ function pageView() {
   sheet.append(kids.length
     ? el('table', {}, thead([pickVisible(), 'Field', 'Value', 'Type', '']), tbody)
     : el('div', { class: 'empty' }, el('h2', {}, 'Nothing in here'), el('p', {}, 'This group is empty in the save.')), more);
-  return [band(title, [chain.length ? crumbs() : el('span', {}, fmt.label), el('span', {}, kindText(node))]), sheet];
+  const tools = chain.length ? null : el('div', { class: 'ask-btns' }, el('button', { class: 'btn ghost', title: 'Find a number by changing it in the game and comparing the two saves', onclick: startGuide }, icon('search'), 'Guided find'),
+    menu('Field names', [Object.keys(names()).length || pins().length ? ['Copy names and pins to share', copyNames, 'Only the names, never your values'] : null, ['Paste names someone shared', pasteNames]]));
+  return [band(title, [chain.length ? crumbs() : el('span', {}, [file.game, fmt.label].filter(Boolean).join(' · ')), el('span', {}, kindText(node))], tools), sheet];
 }
 
 function searchView(q) {
@@ -351,7 +362,9 @@ function searchView(q) {
   $('hits').textContent = hits.length >= 500 ? '500+ matches' : `${hits.length} ${hits.length === 1 ? 'match' : 'matches'}`;
   const sheet = el('div', { class: 'sheet' });
   if (!hits.length) sheet.append(el('div', { class: 'empty' }, el('h2', {}, `No matches for “${q}”`),
-    el('p', {}, 'Check the number on screen, or search part of a name instead, like gold or hp.')));
+    el('p', {}, 'Check the number on screen, or search part of a name instead, like gold or hp.'),
+    el('p', { class: 'more' }, 'Still nothing? Change it in the game and let the guided find compare, or change it while the game runs.'),
+    el('div', { class: 'ask-btns' }, el('button', { class: 'btn dark', onclick: startGuide }, icon('search'), 'Guided find'), liveHint())));
   else {
     if (hits.length >= 500) sheet.append(tip('Showing the first 500 matches. Add another word or the exact number to narrow it down.'));
     sheet.append(editBar(), table([pickVisible(), 'Field', 'Value', 'Type', ''], hits.map(x => {
@@ -366,19 +379,6 @@ function searchView(q) {
   return [band(`“${q}”`, [el('span', {}, `Search in ${file.name}`), el('span', {}, $('hits').textContent)]), sheet];
 }
 
-// every value in a save by its path, to compare two versions of it
-function leaves(root, max = 50000) {
-  const out = new Map(), seen = new Set();
-  (function walk(n, at) {
-    for (const [l, h, k] of kidsOf(n)) {
-      if (out.size >= max) return;
-      const v = h[k], p = at ? `${at} › ${l}` : l;
-      if (isContainer(v)) { if (!seen.has(v)) { seen.add(v); walk(v, p); } }
-      else out.set(p, display(isBox(v) ? v.v : v));
-    }
-  })(root, '');
-  return out;
-}
 let compare = null; // {rows, error} against the .bak backup
 const compareBak = () => compareWith(() => platform.read(file.path + '.bak'), 'the original');
 async function compareOther() {
@@ -493,19 +493,24 @@ function startLists() {
   if (!found) {
     wrap.append(el('p', { class: 'more' }, 'Looking in the usual save folders…'));
     platform.findSaves().then(f => { found = f; if (view === 'start' || !doc) renderPage(); }, () => { found = []; });
-  } else if (!found.length) wrap.append(el('p', { class: 'more' }, 'No saves in the usual folders. Open one from the game’s own folder instead.'));
+  } else if (!found.length) wrap.append(el('p', { class: 'more' }, 'No saves in the usual folders. Open one from the game’s own folder, or drop it here.'));
   else {
     const f = el('input', { type: 'search', class: 'live-input', placeholder: 'Filter by game or file', 'aria-label': 'Filter saves' });
-    const body = el('tbody');
+    const body = el('tbody'), open = new Set(); // games unfolded to all their saves
     const fill = () => {
-      const t = f.value.toLowerCase();
-      const list = found.filter(x => !t || x.game.toLowerCase().includes(t) || x.path.toLowerCase().includes(t));
-      body.replaceChildren(...list.slice(0, 100).map(x => { const n = x.path.split(/[\\/]/).pop(); return el('tr', {},
-        el('td', { class: 'name' }, x.game, el('span', { class: 'loc' }, n)), el('td', { class: 'live-sub path', title: x.path }, dirOf(x.path)),
-        el('td', { class: 'type' }, `${ago(x.modified * 1000)} · ${sizeText(x.size)}`), el('td', { class: 'act' }, openBtn(x.path, n))); }));
+      const t = f.value.toLowerCase(), games = new Map();
+      for (const x of found) if (!t || x.game.toLowerCase().includes(t) || x.path.toLowerCase().includes(t)) games.set(x.game, [...(games.get(x.game) || []), x]);
+      const name = x => x.path.split(/[\\/]/).pop();
+      const row = (x, first, more) => el('tr', { class: first ? null : 'sub' },
+        el('td', { class: 'name' }, first ? [x.game, el('span', { class: 'loc' }, name(x))] : name(x)), el('td', { class: 'live-sub path', title: x.path }, el('bdi', {}, dirOf(x.path))),
+        el('td', { class: 'type' }, `${ago(x.modified * 1000)} · ${sizeText(x.size)}`), el('td', { class: 'act' }, more, openBtn(x.path, name(x))));
+      body.replaceChildren(...[...games].slice(0, 100).flatMap(([g, list]) => {
+        const more = list.length < 2 ? null : el('button', { class: 'link', 'aria-expanded': String(open.has(g)), 'aria-label': `All ${list.length} saves of ${g}`, onclick: () => { open.has(g) ? open.delete(g) : open.add(g); fill(); } }, open.has(g) ? 'Fewer' : `All ${list.length}`);
+        return [row(list[0], true, more), ...(open.has(g) ? list.slice(1).map(x => row(x)) : [])];
+      }));
     };
     f.oninput = fill; fill();
-    wrap.append(el('div', { class: 'live-bar' }, f, el('span', { class: 'more' }, `${plural(found.length, 'save')} found. The newest come first.`)),
+    wrap.append(el('div', { class: 'live-bar' }, f, el('span', { class: 'more' }, `${plural(found.length, 'save')} in ${plural(new Set(found.map(x => x.game)).size, 'game')}. Open takes the newest one.`)),
       el('table', {}, thead(['Game', 'Folder', 'Changed', '']), body));
   }
   return wrap;
@@ -570,7 +575,7 @@ function renderPage() {
   const on = view === 'live' ? 'railLive' : view === 'start' || !doc ? 'railHome' : view === 'changes' ? 'railChanges' : 'railDoc';
   for (const b of document.querySelectorAll('.rail button')) b.setAttribute('aria-current', b.id === on ? 'page' : 'false');
   document.body.classList.toggle('no-doc', !doc);
-  page.replaceChildren(...[].concat(view === 'live' ? liveView() : view === 'start' || !doc ? startView() : view === 'search' ? searchView(q) : view === 'changes' ? changesView() : pageView()).filter(Boolean));
+  page.replaceChildren(...[].concat(view === 'live' ? liveView() : view === 'start' || !doc ? startView() : view === 'search' ? searchView(q) : view === 'guide' && hunt ? guideView() : view === 'changes' ? changesView() : pageView()).filter(Boolean));
 }
 function renderAll() { renderPage(); renderToc(); renderStatus(); }
 // a small menu for actions you need now and then: a <details> that closes after a pick or a click elsewhere
@@ -647,6 +652,7 @@ function palette() {
     ['Open a save…', 'Ctrl+O', () => $('open').click()],
     platform.desktop ? ['Live game: change values in a running game', '', () => typeof openLive === 'function' && openLive()] : null,
     doc ? ['Changes and compare', '', () => { view = 'changes'; renderAll(); }] : null,
+    doc ? ['Guided find: change a number in the game and compare', '', startGuide] : null,
     doc ? ['Save', 'Ctrl+S', () => save(false)] : null,
     doc ? ['Save a copy…', 'Ctrl+Shift+S', () => save(true)] : null,
     ['Switch theme', '', () => $('stTheme').click()],

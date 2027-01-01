@@ -11,11 +11,13 @@ const platform = (() => {
       async open() { const p = await invoke('open_dialog'); return p ? read(p) : null; },
       read,
       mtime: path => invoke('file_mtime', { path }),
+      saveInfo: path => invoke('save_info', { path }),
+      reverted: path => invoke('file_reverted', { path }),
       versions: path => invoke('file_versions', { path }),
       write,
       async save(file, bytes) {
         const bak = await write(file.path, bytes);
-        return bak ? `Saved. The original is kept as ${base(bak)}.` : 'Saved.';
+        return `Saved. Now load this slot in the game.${bak ? ` The original is kept as ${base(bak)}.` : ''}`;
       },
       async saveAs(file, bytes) {
         const p = await invoke('save_dialog', { current: file.path });
