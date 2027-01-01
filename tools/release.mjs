@@ -47,6 +47,7 @@ if (cmd === 'bundle') {
     fs.mkdirSync(path.join(out, 'shell'), { recursive: true });
     fs.copyFileSync(path.join(nsis, exe), path.join(out, 'shell', exe));
     const base = (process.env.SAVEDIT_UPDATE_URL || '').replace(/\/$/, '');
+    if (!base) throw Error('set SAVEDIT_UPDATE_URL first: installed apps cannot update from a link without it');
     fs.writeFileSync(path.join(out, 'shell', 'latest.json'), JSON.stringify({
       version: conf.version, pub_date: new Date().toISOString(),
       platforms: { 'windows-x86_64': { signature: fs.readFileSync(path.join(nsis, exe + '.sig'), 'utf8'), url: `${base}/shell/${encodeURIComponent(exe)}` } },
