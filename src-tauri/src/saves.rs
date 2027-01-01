@@ -10,7 +10,7 @@ const EXT: [&str; 14] = ["sav", "save", "es3", "dat", "json", "rpgsave", "rmmzsa
 // skips the folders of tools and launchers that sit next to games
 const SKIP: [&str; 8] = ["microsoft", "nvidia", "unity", "google", "crashdumps", "logs", "cache", "temp"];
 // folders and files that hold caches, crash reports and graphics settings, not progress
-const NOISE: [&str; 8] = ["cache", "assetbundle", "sentry", "crash", "metrics", "analytics", "graphic", "log"];
+const NOISE: [&str; 9] = ["cache", "addressables", "assetbundle", "sentry", "crash", "metrics", "analytics", "graphic", "log"];
 fn noise(n: &str) -> bool { NOISE.iter().any(|w| n.contains(w)) }
 
 fn is_save(p: &Path) -> bool {
@@ -186,6 +186,7 @@ mod tests {
         let t = std::env::temp_dir().join(format!("savedit-saves-{}", std::process::id()));
         let mk = |p: &str, body: &[u8]| { let f = t.join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, body).unwrap(); };
         mk("home/AppData/LocalLow/Studio/Hero Game/slot1.es3", b"{}");
+        mk("home/AppData/LocalLow/Studio/Hero Game/com.unity.addressables/1.json", b"{}"); // downloaded game data
         mk("home/AppData/LocalLow/Unity/Analytics/x.json", b"{}");      // tool folder: skipped
         mk("local/Racer/Saved/SaveGames/0.sav", b"GVAS");
         mk("local/Racer/Saved/Logs/log.json", b"{}");                    // not a save folder
